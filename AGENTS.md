@@ -240,6 +240,16 @@ For the three-size profile, the root also contains
 complete n x resampling x configurator overtime comparisons.
 Never copy v1 CSVs into a v2 result root.
 
+The overtuning-focused follow-up is `configs/overtuning_2000.yaml`: 2,016 runs
+(4 configurators x 4 resampling methods x n={5,10,25} x 42 paired seeds) at a
+10,000-SA-call cap. Run `overtuning_2000_smoke` first. New raw trajectories carry
+an analysis-only shared-default reference cost used by postprocessing to
+normalize relative overtuning fairly across configurators; it is never sent to
+an optimizer and does not count toward the optimization budget. Older v2 files
+fall back to their first incumbent. The new tail views are
+`final_overtuning_probability_by_train_size.png` and
+`relative_overtuning_exceedance.png`.
+
 ---
 
 ## Future work / TODO (for final written report)

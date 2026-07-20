@@ -47,7 +47,8 @@ from .objective import _derive_seed
 from .resampling_v2 import (RESAMPLINGS_V2, build_resampling_plan_v2)
 from .runner import _load_all_instances
 from .space_v2 import (CONFIG_SPACES_V2, active_param_columns,
-                       config_from_mapping, config_key, optuna_suggest_v2)
+                       config_from_mapping, config_key, optuna_suggest_v2,
+                       reference_config_v2)
 
 OPTIMIZERS_V2 = ("random", "optuna_tpe", "smac_bo", "smac_aac")
 INCUMBENT_TOL = 1e-15
@@ -553,12 +554,31 @@ def run_experiment_v2(cfg: RunConfigV2) -> Path:
     ctx = _Context(cfg)
     evaluator = _CanonicalEvaluator(cfg, ctx)
 
+    # Analysis-only common reference for Definition 3.2.  Using each arm's
+    # first proposal as the denominator makes relative overtuning incomparable:
+    # SMAC, TPE, and Random Search begin from different configurations.  The
+    # explicit default is evaluated on the same canonical validation/test pools
+    # for every configurator and resampling arm, and is never fed back.
+    reference_config = reference_config_v2(cfg.config_space)
+    reference_entry = evaluator.evaluate(reference_config)
+
     if cfg.optimizer in ("random", "optuna_tpe"):
         trials, traj, totals = _run_optuna(cfg, ctx, evaluator)
     elif cfg.optimizer == "smac_bo":
         trials, traj, totals = _run_smac_bo(cfg, ctx, evaluator)
     else:
         trials, traj, totals = _run_smac_aac(cfg, ctx, evaluator)
+
+    reference_fields = {
+        "relative_overtuning_reference": "shared_default",
+        "reference_val_cost": reference_entry["val_cost"],
+    }
+    for family in FAMILIES:
+        reference_fields[f"reference_test_cost_{family}"] = (
+            reference_entry[f"test_cost_{family}"]
+        )
+    for row in traj:
+        row.update(reference_fields)
 
     out_dir = Path(cfg.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -599,6 +619,12 @@ def run_experiment_v2(cfg: RunConfigV2) -> Path:
         "n_distinct_configs": n_distinct,
         "n_proposals": totals.get("n_proposals", n_distinct),
         "param_columns": active_param_columns(cfg.config_space),
+        "relative_overtuning_reference": "shared_default",
+        "reference_config": reference_config.as_dict(),
+        "reference_val_cost": reference_entry["val_cost"],
+        "reference_test_costs": {
+            family: reference_entry[f"test_cost_{family}"] for family in FAMILIES
+        },
         "primary_test_family": PRIMARY_TEST_FAMILY_V2,
         "train_instance_ids": list(ctx.train_ids),
         "versions": _versions(),

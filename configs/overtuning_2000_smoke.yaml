@@ -1,0 +1,31 @@
+# One matched seed across the complete 3 x 4 x 4 design (48 runs).
+# Every cell receives 500 optimization SA calls.  Run this before the 2,016-run
+# profile to verify n=5 resampling, all configurators, output writing, and plots.
+optimizers: [random, optuna_tpe, smac_bo, smac_aac]
+resamplings: [holdout, cv5, repeated_cv5, bootstrap_oob]
+conditions:
+  - train_family: mixed
+    train_size: 5
+    config_space: large_fixed_2opt
+    n_trials: 100
+  - train_family: mixed
+    train_size: 10
+    config_space: large_fixed_2opt
+    n_trials: 50
+  - train_family: mixed
+    train_size: 25
+    config_space: large_fixed_2opt
+    n_trials: 20
+seeds: [0]
+solver_repeats: 1
+test_solver_repeats: 1
+test_size: 20
+n_cities: 50
+max_steps: 2000
+tpe_startup_trials: 5
+smac_initial_configs: 5
+smac_retrain_after: 4
+smac_max_config_calls: 4
+cv_repeats: 2
+bootstrap_repeats: 3
+progress_interval: 20

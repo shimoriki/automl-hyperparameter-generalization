@@ -81,9 +81,48 @@ figures/v2_bovsrs_resampling_train_sizes/relative_overtuning_eligibility_over_bu
 ```
 
 The eligibility matrix is essential: relative overtuning is undefined until a
-run improves its initial unseen-test incumbent by at least 0.001. The relative
-overtuning matrix therefore reports the median only among eligible runs; it
+run improves the declared unseen-test reference by at least 0.001. New runs use
+the same explicit default SA configuration for all four configurators, evaluated
+analysis-only on the unseen test pool. This prevents different first proposals
+from changing the relative-overtuning denominator. Older result files without
+the reference columns remain processable and fall back to their first incumbent.
+The relative-overtuning matrix reports the median only among eligible runs; it
 never silently turns an undefined value into zero.
+
+## Overtuning-focused 2,016-run study
+
+`configs/overtuning_2000.yaml` is the large, predeclared follow-up aligned with
+Schneider et al.'s two strongest determinants: small data and longer tuning. It
+crosses all four configurators and all four instance-resampling methods at
+n={5,10,25}, with 42 matched seeds and a common 10,000-SA-call optimization cap:
+
+| Training size | Reference proposals | Optimization cap | Runs |
+|---:|---:|---:|---:|
+| 5 | 2,000 | 10,000 SA calls | 672 |
+| 10 | 1,000 | 10,000 SA calls | 672 |
+| 25 | 400 | 10,000 SA calls | 672 |
+| **Total** |  |  | **2,016** |
+
+This is not a sequential “run until the ECDF looks overtuned” procedure. The
+cap, sizes, and seeds are fixed before test results are examined; unseen test
+costs remain post-hoc. Budget effects are measured from checkpoints along each
+complete trajectory, which avoids rerunning identical prefixes as separate
+experiments.
+
+Run the complete-layout smoke test first:
+
+```bash
+PROFILE=overtuning_2000_smoke JOBS=2 bash slurm/run_local.sh  # 48 runs
+PROFILE=overtuning_2000 JOBS=32 bash slurm/run_local.sh       # 2,016 runs
+```
+
+Besides the existing ECDF matrices, this profile writes
+`final_overtuning_probability_by_train_size.png` and one
+`relative_overtuning_exceedance.png` per training size. The exceedance plot is
+the complement of the ECDF: at threshold zero it directly reports the fraction
+of eligible runs with nonzero final overtuning, while its right tail shows how
+much tuning progress is lost. The relative-overtuning-over-budget panels use a
+data-driven per-size y scale so small but real differences are visible.
 
 The optional `configs/bovsrs_resampling_conditions.yaml` profile adds four
 targeted conditions (training size, family, and 11-vs-15-parameter space):
@@ -175,9 +214,10 @@ the legacy full-training configurator comparison. They do not answer the
 factorial question and are never mixed into the new summaries.
 
 Relative overtuning follows Schneider et al.'s denominator-stability rule: it
-is reported only when the best test improvement over the initial incumbent is
-at least 0.001. The raw ratio, progress value, and eligibility flag remain in
-`final_summary.csv`, so excluded runs are auditable.
+is reported only when the best test improvement over the declared reference is
+at least 0.001. The raw ratio, progress value, eligibility flag, reference mode,
+and reference test cost remain in `final_summary.csv`, so excluded runs are
+auditable.
 
 ## Completed single-condition signal baseline
 

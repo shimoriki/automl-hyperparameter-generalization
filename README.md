@@ -40,7 +40,15 @@
 > smoke-test with `PROFILE=bovsrs_resampling_smoke bash slurm/run_local.sh`, then
 > run `PROFILE=bovsrs_resampling_train_sizes_smoke bash slurm/run_local.sh`
 > before the full `PROFILE=bovsrs_resampling_train_sizes bash slurm/run_local.sh`
-> job on the VM.
+
+> **Overtuning-focused follow-up:** `overtuning_2000` contains 2,016 predeclared
+> runs (4 configurators x 4 instance-resampling methods x n={5,10,25} x 42
+> matched seeds), each with a 10,000-SA-call cap. Run
+> `PROFILE=overtuning_2000_smoke JOBS=2 bash slurm/run_local.sh` first, then
+> `PROFILE=overtuning_2000 JOBS=32 bash slurm/run_local.sh`. New v2 runs
+> normalize relative overtuning against one shared analysis-only default
+> configuration, so configurator-specific first proposals cannot distort the
+> denominator. See `EXPERIMENT_V2.md` for design and completion checks.
 
 ---
 

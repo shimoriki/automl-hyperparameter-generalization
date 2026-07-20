@@ -18,6 +18,11 @@ factorial study:
   with 12 matched seeds and the same 5,000-SA-call cap at every size. It adds
   overtime overtuning-frequency, eligible relative-overtuning, and eligibility
   matrices over the full 4 x 4 x 3 design.
+- **v2 overtuning-focused study (2,016 planned runs):** crosses the same four
+  configurators and four instance-resampling methods at n=5, 10, and 25 with
+  42 matched seeds and a predeclared 10,000-SA-call cap. It targets the small-
+  data/longer-budget mechanisms identified by Schneider et al.; it never uses
+  test observations to decide when to stop.
 
 ## Requirement mapping
 
@@ -32,8 +37,8 @@ factorial study:
 | Final test performance, variance, and runtime | v2 reports seed distributions, standard errors, wall-clock time, solver time, and configurator overhead. |
 | Anytime/trajectory behavior | v2 reports validation-selected incumbent trajectories, an explicitly post-hoc test envelope, AUC, rank, and budget-to-target. |
 | Overtuning probability and magnitude | v2 reports absolute overtuning frequency and relative-overtuning magnitude over budget and at the final budget. |
-| Stable relative-overtuning denominator | Runs with less than 0.001 test improvement from the initial incumbent are excluded from the reported relative ratio, following Schneider et al. Section 5. Raw ratios and eligibility remain in the CSV. |
-| Dataset/training-set size | The v2 primary factorial fixes n=25; the optional v2 condition profile includes n=8 and n=25. |
+| Stable relative-overtuning denominator | New v2 runs use one shared, analysis-only default SA configuration for all configurators. Runs with less than 0.001 test improvement from that reference are excluded from the reported relative ratio, following Schneider et al. Section 5. Raw ratios, reference cost/mode, and eligibility remain in the CSV. |
+| Dataset/training-set size | The v2 primary factorial fixes n=25; the completed size profile covers n=10/25/50 and the overtuning-focused profile covers n=5/10/25. |
 | Evaluation/data distribution | v2 uses disjoint deterministic uniform, clustered, and mixed TSP pools. The primary score uses the same mixed unseen-test pool; family-specific scores are retained for transfer analysis. |
 | Optimizer and parameter-space effects | v2 compares four configurators in fixed-2-opt (11 parameters) and full (15 parameters) spaces and summarizes final parameter shifts. |
 | Tuning-budget effect | v2 analyzes 25/50/75/100% checkpoints and continuous trajectories on the common SA-call axis. These are repeated measurements from a run, not four independent budget experiments. |
@@ -72,6 +77,9 @@ would answer different questions and should remain separate follow-ups.
 - `bovsrs_resampling_train_sizes_smoke` is 48 runs and the complete
   `bovsrs_resampling_train_sizes` profile is 576 runs. Both reuse the same
   synthetic TSP pools and best-known references as v1.
+- `overtuning_2000_smoke` is 48 runs and `overtuning_2000` is 2,016 runs.
+  They reuse the same pools, focus on the fixed-2opt space, and use a common
+  10,000-SA-call cap for n=5/10/25.
 - The old configurator-only profiles remain available but are not mixed into
   the factorial results.
 - Every run writes an individual log, start/end identity, periodic progress, a

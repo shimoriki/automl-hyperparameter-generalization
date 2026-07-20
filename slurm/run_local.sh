@@ -8,6 +8,8 @@
 #   PROFILE=bovsrs_resampling_signal JOBS=4 bash slurm/run_local.sh # 192-run main
 #   PROFILE=bovsrs_resampling_train_sizes_smoke JOBS=2 bash slurm/run_local.sh # 48
 #   PROFILE=bovsrs_resampling_train_sizes JOBS=2 bash slurm/run_local.sh # 576
+#   PROFILE=overtuning_2000_smoke JOBS=2 bash slurm/run_local.sh # 48
+#   PROFILE=overtuning_2000 JOBS=32 bash slurm/run_local.sh # 2,016
 #   bash slurm/run_local.sh                         # same 192-run factorial benchmark
 #   # detached:  screen -dmS aacv2 bash slurm/run_local.sh ; screen -r aacv2
 #

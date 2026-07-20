@@ -124,6 +124,20 @@ def _step_at(cum: np.ndarray, values: np.ndarray, budgets: np.ndarray) -> np.nda
     return out
 
 
+def _relative_overtuning_reference(d: pd.DataFrame) -> tuple[float, str]:
+    """Return the declared test reference and its provenance.
+
+    New runs carry a shared, analysis-only default configuration.  Falling back
+    to the first incumbent keeps previously completed v2 results processable.
+    """
+    column = "reference_test_cost_mixed"
+    if column in d.columns:
+        values = d[column].dropna()
+        if len(values):
+            return float(values.iloc[0]), "shared_default"
+    return float(d["test_cost_mixed"].iloc[0]), "first_incumbent"
+
+
 def build_grid_trajectories(traj_df: pd.DataFrame, side_df: pd.DataFrame) -> pd.DataFrame:
     rows = []
     value_cols = ["val_cost", "test_cost", "best_test_cost", "test_cost_uniform",
@@ -148,12 +162,15 @@ def build_grid_trajectories(traj_df: pd.DataFrame, side_df: pd.DataFrame) -> pd.
             # Post-hoc oracle envelope for the explicitly requested best-so-far
             # test trajectory. It is analysis-only and never selects an incumbent.
             d["best_test_cost"] = d["test_cost"].cummin()
+            reference_test_cost, reference_mode = _relative_overtuning_reference(d)
             cum = d["cum_sa_calls"].to_numpy(dtype=float)
             base = {
                 "run_id": run_id,
                 "optimizer": d["optimizer"].iloc[0],
                 **condition_values,
                 "seed": int(d["seed"].iloc[0]),
+                "relative_overtuning_reference": reference_mode,
+                "reference_test_cost": reference_test_cost,
             }
             interp = {c: _step_at(cum, d[c].to_numpy(dtype=float), budgets)
                       for c in value_cols}
@@ -166,8 +183,12 @@ def build_grid_trajectories(traj_df: pd.DataFrame, side_df: pd.DataFrame) -> pd.
                 row["generalization_gap"] = row["test_cost"] - row["val_cost"]
                 row["overtuning"] = row["test_cost"] - row["best_test_cost"]
                 row["test_progress_from_initial"] = (
-                    float(d["test_cost"].iloc[0]) - row["best_test_cost"]
+                    reference_test_cost
+                    - min(reference_test_cost, row["best_test_cost"])
                 )
+                row["test_progress_from_reference"] = row[
+                    "test_progress_from_initial"
+                ]
                 progress = row["test_progress_from_initial"]
                 row["relative_overtuning_eligible"] = bool(
                     progress >= RELATIVE_OVERTUNING_MIN_PROGRESS
@@ -202,7 +223,8 @@ def summarize_run_v2(d: pd.DataFrame) -> dict:
     test_t = events["test_cost_mixed"].to_numpy(dtype=float)
     best_so_far = np.minimum.accumulate(test_t)
     overtuning = test_t - best_so_far
-    progress = test_t[0] - best_so_far
+    reference_test_cost, reference_mode = _relative_overtuning_reference(d)
+    progress = reference_test_cost - np.minimum(reference_test_cost, best_so_far)
     with np.errstate(invalid="ignore", divide="ignore"):
         rel_raw = np.where(progress < EPS, np.nan, overtuning / progress)
     eligible = progress >= RELATIVE_OVERTUNING_MIN_PROGRESS
@@ -225,6 +247,9 @@ def summarize_run_v2(d: pd.DataFrame) -> dict:
         "best_test_seen": float(np.min(test_t)),
         "final_overtuning": float(overtuning[-1]),
         "test_progress_from_initial": float(progress[-1]),
+        "test_progress_from_reference": float(progress[-1]),
+        "relative_overtuning_reference": reference_mode,
+        "reference_test_cost": reference_test_cost,
         "relative_overtuning_eligible": bool(eligible[-1]),
         "final_relative_overtuning_raw": (
             float(rel_raw[-1]) if not np.isnan(rel_raw[-1]) else np.nan
@@ -899,7 +924,8 @@ def _write_markdown_table(cond: pd.DataFrame, paired: pd.DataFrame,
         "Unseen-test values are analysis-only and never reach a configurator.",
         "",
         f"Relative overtuning is reported only when test improvement from the "
-        f"initial incumbent is at least {RELATIVE_OVERTUNING_MIN_PROGRESS:g}; "
+        f"declared reference configuration is at least "
+        f"{RELATIVE_OVERTUNING_MIN_PROGRESS:g}; "
         "this follows Schneider et al. (2025, Section 5).",
         "",
         "## Per-condition results",

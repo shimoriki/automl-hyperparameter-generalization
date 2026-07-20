@@ -62,6 +62,29 @@ INACTIVE_DEFAULTS = {
     "reheat_factor": 0.1,
 }
 
+# Explicit reference configuration used only to normalize relative overtuning.
+# Schneider et al. (2025, Definition 3.2) allow the first incumbent or an
+# explicit default HPC as the reference.  A shared default is essential when
+# comparing configurators because their first proposals otherwise have very
+# different test costs, which changes the denominator of relative overtuning.
+REFERENCE_DEFAULTS = {
+    "initial_temperature": 10.0,
+    "cooling_rate": 0.95,
+    "min_temperature": 1e-3,
+    "iterations_per_temp": 50,
+    "p_swap": 0.25,
+    "p_insert": 0.25,
+    "p_2opt": 0.25,
+    "p_oropt": 0.25,
+    "init_method": "random",
+    "restarts": 2,
+    "restart_strategy": "fresh",
+    "perturbation_kicks": INACTIVE_DEFAULTS["perturbation_kicks"],
+    "use_reheat": "no",
+    "reheat_interval": INACTIVE_DEFAULTS["reheat_interval"],
+    "reheat_factor": INACTIVE_DEFAULTS["reheat_factor"],
+}
+
 PARAM_COLUMNS = [
     "initial_temperature", "cooling_rate", "min_temperature", "iterations_per_temp",
     "p_swap", "p_insert", "p_2opt", "p_oropt",
@@ -85,6 +108,19 @@ def active_param_columns(config_space: str = "full") -> list[str]:
     if config_space in _FIXED_2OPT_SPACES:
         return [c for c in PARAM_COLUMNS if c not in _MOVE_COLUMNS]
     return list(PARAM_COLUMNS)
+
+
+def reference_config_v2(config_space: str = "full") -> SAExtConfig:
+    """Return the common analysis-only default used for normalization.
+
+    The fixed-2opt view automatically replaces the four move weights with its
+    pure-2opt constants via :func:`config_from_mapping`.  This configuration is
+    never told to a configurator and consumes no optimization budget.
+    """
+    mapping = dict(REFERENCE_DEFAULTS)
+    if config_space in _FIXED_2OPT_SPACES:
+        mapping.update(_FIXED_2OPT_MOVES)
+    return config_from_mapping(mapping, config_space)
 
 
 def optuna_suggest_v2(trial, config_space: str = "full") -> SAExtConfig:

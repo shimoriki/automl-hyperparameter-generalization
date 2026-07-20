@@ -589,7 +589,7 @@ def plot_overtuning_over_budget(grid: pd.DataFrame, out: Path):
     fig.suptitle(
         "Overtuning across the equal SA-call budget\n"
         f"(relative metric requires at least {RELATIVE_OVERTUNING_MIN_PROGRESS:g} "
-        "test improvement from the initial incumbent)",
+        "test improvement from the declared reference configuration)",
         y=1.01,
     )
     _save(fig, out)
@@ -639,7 +639,7 @@ def _plot_overtuning_factorial_over_budget(
     fig, axes = plt.subplots(
         len(sizes), len(methods),
         figsize=(5.8 * len(methods), 4.5 * len(sizes)),
-        sharex=True, sharey=True, squeeze=False,
+        sharex=True, sharey=(metric != "relative"), squeeze=False,
     )
     for row_idx, size in enumerate(sizes):
         for col_idx, method in enumerate(methods):
@@ -689,6 +689,21 @@ def _plot_overtuning_factorial_over_budget(
             if row_idx == len(sizes) - 1:
                 ax.set_xlabel("cumulative SA solver calls", fontsize=11)
 
+        if metric == "relative":
+            # The scientifically relevant medians are often 0.01--0.15.  A
+            # forced [0, 1] axis made real method separation look like zero.
+            # Keep one shared, data-driven scale within each training-size row.
+            row_values = data.loc[
+                (data["train_size"] == size)
+                & data[spec["column"]].notna(),
+                spec["column"],
+            ].to_numpy(dtype=float)
+            if len(row_values):
+                high = max(0.05, float(np.quantile(row_values, 0.95)) * 1.20)
+                high = min(1.05, high)
+                for ax in axes[row_idx]:
+                    ax.set_ylim(-0.01 * high, high)
+
     handles = [
         plt.Line2D([0], [0], color=PALETTE[o], marker=OPTIMIZER_MARKERS[o],
                    lw=2.2, markersize=6)
@@ -701,7 +716,7 @@ def _plot_overtuning_factorial_over_budget(
     )
     subtitle = (
         f"relative metric requires at least {RELATIVE_OVERTUNING_MIN_PROGRESS:g} "
-        "test improvement from the initial incumbent"
+        "test improvement from the declared reference configuration"
         if metric in {"relative", "eligibility"}
         else "all panels use matched seeds and the same cumulative SA-call axis"
     )
@@ -750,6 +765,105 @@ def plot_overtuning_ecdf(summary: pd.DataFrame, out: Path):
                  f"{RELATIVE_OVERTUNING_MIN_PROGRESS:g})",
                  y=1.02)
     _save(fig, out)
+
+
+def plot_factorial_overtuning_exceedance(summary: pd.DataFrame, out: Path):
+    """Complementary ECDF showing the overtuning tail directly.
+
+    At x=0 the y value is the fraction of eligible runs with nonzero final
+    overtuning.  This avoids the visual compression of a conventional ECDF when
+    most relative-overtuning values are small but scientifically nonzero.
+    """
+    data = summary.dropna(subset=["final_relative_overtuning"])
+    methods = _present_resamplings(summary["resampling"])
+    preferred = ["optuna_tpe", "random", "smac_bo", "smac_aac"]
+    optimizers = [optimizer for optimizer in preferred
+                  if optimizer in set(summary["optimizer"])]
+    if not methods or not optimizers or not len(data):
+        return
+
+    ncols = 2
+    nrows = int(np.ceil(len(methods) / ncols))
+    fig, axes = plt.subplots(
+        nrows, ncols, figsize=(18, 6.2 * nrows), sharex=True, sharey=True,
+        squeeze=False,
+    )
+    for ax, method in zip(axes.flat, methods):
+        panel = data[data["resampling"] == method]
+        for optimizer in optimizers:
+            values = np.sort(panel.loc[
+                panel["optimizer"] == optimizer,
+                "final_relative_overtuning",
+            ].to_numpy(dtype=float))
+            if not len(values):
+                continue
+            x = np.unique(np.concatenate(([0.0], values)))
+            survival = np.array([(values > threshold).mean() for threshold in x])
+            probability = float((values > 0.0).mean())
+            ax.step(
+                x, survival, where="post", lw=2.4,
+                color=PALETTE[optimizer],
+                label=(f"{OPTIMIZER_LABELS[optimizer]} "
+                       f"(P[>0]={probability:.0%}, n={len(values)})"),
+            )
+        ax.axvline(1.0, color="black", ls="--", lw=1.2)
+        ax.set_ylim(-0.02, 1.02)
+        ax.set_xlabel("final relative overtuning threshold")
+        ax.set_ylabel("proportion of eligible runs above threshold")
+        ax.set_title(RESAMPLING_LABELS.get(method, method))
+        ax.legend(fontsize=8)
+    for ax in axes.flat[len(methods):]:
+        ax.axis("off")
+    fig.suptitle(
+        "Relative-overtuning exceedance: frequency at zero and tail severity\n"
+        "higher curves mean more runs lose at least that fraction of tuning progress",
+        y=0.995,
+    )
+    _save(fig, out, rect=(0, 0, 1, 0.93))
+
+
+def plot_final_overtuning_probability_by_train_size(
+    summary: pd.DataFrame, out: Path
+):
+    """All configurator x resampling effects on final overtuning probability."""
+    required = {"optimizer", "resampling", "train_size", "is_final_overtuned"}
+    if not required.issubset(summary.columns) or summary["train_size"].nunique() < 2:
+        return
+    optimizers = _present(summary["optimizer"])
+    methods = _present_resamplings(summary["resampling"])
+    fig, axes = plt.subplots(2, 2, figsize=(17, 12), sharex=True, sharey=True,
+                             squeeze=False)
+    for ax, optimizer in zip(axes.flat, optimizers):
+        panel = summary[summary["optimizer"] == optimizer]
+        for method in methods:
+            values = (panel[panel["resampling"] == method]
+                      .groupby("train_size")["is_final_overtuned"].mean()
+                      .sort_index())
+            if not len(values):
+                continue
+            ax.plot(
+                values.index, values.values, lw=2.4, marker="o",
+                color=RESAMPLING_PALETTE[method],
+                label=RESAMPLING_LABELS.get(method, method),
+            )
+        ax.set_ylim(-0.02, 1.02)
+        ax.set_xlabel("training-instance pool size")
+        ax.set_ylabel("proportion finally overtuned")
+        ax.set_title(OPTIMIZER_LABELS[optimizer])
+        ax.set_xticks(_sizes(summary))
+    for ax in axes.flat[len(optimizers):]:
+        ax.axis("off")
+    handles = [plt.Line2D([0], [0], color=RESAMPLING_PALETTE[method],
+                          marker="o", lw=2.4) for method in methods]
+    fig.legend(
+        handles, [RESAMPLING_LABELS.get(method, method) for method in methods],
+        loc="upper center", ncol=2, frameon=False, bbox_to_anchor=(0.5, 0.96),
+    )
+    fig.suptitle(
+        "Final overtuning probability across configurators, resampling, and data size",
+        y=0.995,
+    )
+    _save(fig, out, rect=(0, 0, 1, 0.91))
 
 
 # --------------------------------------------------------------------------- #
@@ -1944,6 +2058,9 @@ def make_all_v2(processed_dir: Path, summaries_dir: Path, raw_dir: Path, fig_dir
             (plot_relative_overtuning_eligibility_factorial_over_budget,
              (scope_grid,
               target_dir / "relative_overtuning_eligibility_over_budget_by_train_size.png")),
+            (plot_final_overtuning_probability_by_train_size,
+             (scope_summary,
+              target_dir / "final_overtuning_probability_by_train_size.png")),
         ])
 
     # Direct factorial comparisons.  Existing per-condition plots below remain
@@ -1982,6 +2099,9 @@ def make_all_v2(processed_dir: Path, summaries_dir: Path, raw_dir: Path, fig_dir
              (factorial_summary,
               target_dir / "all_configurators_all_resamplings_ecdf_matrix.png",
               0.75)),
+            (plot_factorial_overtuning_exceedance,
+             (factorial_summary,
+              target_dir / "relative_overtuning_exceedance.png")),
             (plot_factorial_final_performance,
              (factorial_summary, target_dir / "configurator_by_resampling_final.png")),
             (plot_factorial_test_trajectories,
