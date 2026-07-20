@@ -102,6 +102,60 @@ except ModuleNotFoundError as exc:
     raise SystemExit(2) from None
 
 PROFILES = {
+    "overtuning_2000": {
+        "optimizers": list(OPTIMIZERS_V2),
+        "resamplings": ["holdout", "cv5", "repeated_cv5", "bootstrap_oob"],
+        "conditions": [
+            {"train_family": "mixed", "train_size": 5,
+             "config_space": "large_fixed_2opt", "n_trials": 2_000},
+            {"train_family": "mixed", "train_size": 10,
+             "config_space": "large_fixed_2opt", "n_trials": 1_000},
+            {"train_family": "mixed", "train_size": 25,
+             "config_space": "large_fixed_2opt", "n_trials": 400},
+        ],
+        "seeds": list(range(42)),
+        "max_steps": 10_000,
+        "solver_repeats": 1,
+        "test_solver_repeats": 3,
+        "test_size": 100,
+        "n_cities": 50,
+        "tpe_startup_trials": 25,
+        "smac_initial_configs": 25,
+        "smac_retrain_after": 8,
+        "smac_max_config_calls": 8,
+        "cv_repeats": 3,
+        "bootstrap_repeats": 10,
+        "progress_interval": 100,
+        "expected_runs": 2_016,
+        "expected_budget_calls": 10_000,
+    },
+    "overtuning_2000_smoke": {
+        "optimizers": list(OPTIMIZERS_V2),
+        "resamplings": ["holdout", "cv5", "repeated_cv5", "bootstrap_oob"],
+        "conditions": [
+            {"train_family": "mixed", "train_size": 5,
+             "config_space": "large_fixed_2opt", "n_trials": 100},
+            {"train_family": "mixed", "train_size": 10,
+             "config_space": "large_fixed_2opt", "n_trials": 50},
+            {"train_family": "mixed", "train_size": 25,
+             "config_space": "large_fixed_2opt", "n_trials": 20},
+        ],
+        "seeds": [0],
+        "max_steps": 2_000,
+        "solver_repeats": 1,
+        "test_solver_repeats": 1,
+        "test_size": 20,
+        "n_cities": 50,
+        "tpe_startup_trials": 5,
+        "smac_initial_configs": 5,
+        "smac_retrain_after": 4,
+        "smac_max_config_calls": 4,
+        "cv_repeats": 2,
+        "bootstrap_repeats": 3,
+        "progress_interval": 20,
+        "expected_runs": 48,
+        "expected_budget_calls": 500,
+    },
     "bovsrs_resampling_signal": {
         "optimizers": list(OPTIMIZERS_V2),
         "resamplings": ["holdout", "cv5", "repeated_cv5", "bootstrap_oob"],
@@ -537,6 +591,8 @@ def _check_workflow_contract(errors: list[str]):
         "configs/bovsrs_resampling_train_sizes_smoke.yaml",
         "configs/bovsrs_resampling_conditions.yaml",
         "configs/bovsrs_resampling_smoke.yaml",
+        "configs/overtuning_2000.yaml",
+        "configs/overtuning_2000_smoke.yaml",
         "scripts/check_v2_completion.py",
         "slurm/setup_env.sh",
         "slurm/run_local.sh",
@@ -578,8 +634,21 @@ def _check_workflow_contract(errors: list[str]):
         errors.append("Optuna feedback contract changed; expected validation variable `cost`")
     if '"test_cost": entry[f"test_cost_{PRIMARY_TEST_FAMILY_V2}"]' not in runner:
         errors.append("trajectory primary test cost is no longer tied to PRIMARY_TEST_FAMILY_V2")
+    for token in (
+        'reference_config = reference_config_v2(cfg.config_space)',
+        '"relative_overtuning_reference": "shared_default"',
+        'reference_entry = evaluator.evaluate(reference_config)',
+    ):
+        if token not in runner:
+            errors.append(f"shared relative-overtuning reference contract missing {token!r}")
 
     postprocess = sources["src/aac_tsp/postprocess_v2.py"]
+    for token in (
+        'column = "reference_test_cost_mixed"',
+        '"test_progress_from_reference"',
+    ):
+        if token not in postprocess:
+            errors.append(f"shared-reference post-processing contract missing {token!r}")
     for output in ("budget_checkpoint_summary.csv", "condition_contrasts.csv",
                    "paired_vs_random.csv", "paired_resampling_tests.csv",
                    "configurator_resampling_interactions.csv",
@@ -608,6 +677,8 @@ def _check_workflow_contract(errors: list[str]):
         "overtuning_frequency_over_budget_by_train_size.png",
         "relative_overtuning_over_budget_by_train_size.png",
         "relative_overtuning_eligibility_over_budget_by_train_size.png",
+        "final_overtuning_probability_by_train_size.png",
+        "relative_overtuning_exceedance.png",
     ):
         if output not in plotting:
             errors.append(f"v2 plotting contract missing {output}")
