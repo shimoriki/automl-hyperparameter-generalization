@@ -124,6 +124,36 @@ of eligible runs with nonzero final overtuning, while its right tail shows how
 much tuning progress is lost. The relative-overtuning-over-budget panels use a
 data-driven per-size y scale so small but real differences are visible.
 
+## Five-seed, 500-instance-pool factorial (current requested run)
+
+`configs/overtuning_500_instances_5seeds.yaml` compares every configurator with
+every instance-resampling method using five matched seeds and seven nested
+training sizes:
+
+| Training sizes | Configurators | Resamplings | Seeds | Runs | Cap per run |
+|---|---:|---:|---:|---:|---:|
+| 5, 10, 25, 50, 100, 250, 500 | 4 | 4 | 5 | **560** | 50,000 SA calls |
+
+The synthetic distributions and 50-city TSP definition are unchanged. The
+deterministic pool is extended to 500 train and 500 unseen-test instances per
+family in `/local/rohit/datasets/tsp_500_instances`, so the original dataset and
+published results remain reproducible. Small n remains in the grid to expose
+overtuning; the larger values show whether it vanishes with more instance data.
+The profile uses one solver repeat over 500 test instances because this already
+provides a stable analysis-only mean and avoids tripling test-only cost.
+
+```bash
+PROFILE=overtuning_500_instances_5seeds_smoke JOBS=2 bash slurm/run_local.sh  # 32
+PROFILE=overtuning_500_instances_5seeds JOBS=32 bash slurm/run_local.sh       # 560
+```
+
+`run_local.sh` reads the dataset requirements from the profile, validates the
+manifest and best-known table, and generates the separate pool when missing.
+The smoke profile covers both n=5 and n=500 across all 16 factorial arms. Five
+seeds produce ECDF steps of 0.2 per individual cell, so claims from this profile
+must emphasize effect sizes and paired trajectories rather than strong
+standalone significance tests.
+
 The optional `configs/bovsrs_resampling_conditions.yaml` profile adds four
 targeted conditions (training size, family, and 11-vs-15-parameter space):
 4 configurators × 4 resampling methods × 4 conditions × 8 seeds = 512 runs.

@@ -250,6 +250,16 @@ fall back to their first incumbent. The new tail views are
 `final_overtuning_probability_by_train_size.png` and
 `relative_overtuning_exceedance.png`.
 
+The current requested large-pool extension is
+`configs/overtuning_500_instances_5seeds.yaml`: 560 runs (4 configurators x 4
+resampling methods x n={5,10,25,50,100,250,500} x 5 paired seeds), each capped
+at 50,000 optimization SA calls. Its separate deterministic dataset has 500
+train and 500 test instances per family at
+`/local/rohit/datasets/tsp_500_instances`; `slurm/run_local.sh` reads and
+validates those requirements from the profile. Run the 32-cell
+`overtuning_500_instances_5seeds_smoke` profile first. Do not overwrite the
+original `/local/rohit/datasets/tsp` pools.
+
 ---
 
 ## Future work / TODO (for final written report)

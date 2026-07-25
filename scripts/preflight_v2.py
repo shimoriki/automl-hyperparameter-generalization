@@ -102,6 +102,72 @@ except ModuleNotFoundError as exc:
     raise SystemExit(2) from None
 
 PROFILES = {
+    "overtuning_500_instances_5seeds": {
+        "optimizers": list(OPTIMIZERS_V2),
+        "resamplings": ["holdout", "cv5", "repeated_cv5", "bootstrap_oob"],
+        "conditions": [
+            {"train_family": "mixed", "train_size": 5,
+             "config_space": "large_fixed_2opt", "n_trials": 10_000},
+            {"train_family": "mixed", "train_size": 10,
+             "config_space": "large_fixed_2opt", "n_trials": 5_000},
+            {"train_family": "mixed", "train_size": 25,
+             "config_space": "large_fixed_2opt", "n_trials": 2_000},
+            {"train_family": "mixed", "train_size": 50,
+             "config_space": "large_fixed_2opt", "n_trials": 1_000},
+            {"train_family": "mixed", "train_size": 100,
+             "config_space": "large_fixed_2opt", "n_trials": 500},
+            {"train_family": "mixed", "train_size": 250,
+             "config_space": "large_fixed_2opt", "n_trials": 200},
+            {"train_family": "mixed", "train_size": 500,
+             "config_space": "large_fixed_2opt", "n_trials": 100},
+        ],
+        "seeds": list(range(5)),
+        "max_steps": 10_000,
+        "solver_repeats": 1,
+        "test_solver_repeats": 1,
+        "test_size": 500,
+        "n_cities": 50,
+        "tpe_startup_trials": 10,
+        "smac_initial_configs": 10,
+        "smac_retrain_after": 8,
+        "smac_max_config_calls": 8,
+        "cv_repeats": 3,
+        "bootstrap_repeats": 10,
+        "progress_interval": 250,
+        "dataset_dir": "/local/rohit/datasets/tsp_500_instances",
+        "dataset_train_pool": 500,
+        "dataset_test_pool": 500,
+        "expected_runs": 560,
+        "expected_budget_calls": 50_000,
+    },
+    "overtuning_500_instances_5seeds_smoke": {
+        "optimizers": list(OPTIMIZERS_V2),
+        "resamplings": ["holdout", "cv5", "repeated_cv5", "bootstrap_oob"],
+        "conditions": [
+            {"train_family": "mixed", "train_size": 5,
+             "config_space": "large_fixed_2opt", "n_trials": 400},
+            {"train_family": "mixed", "train_size": 500,
+             "config_space": "large_fixed_2opt", "n_trials": 4},
+        ],
+        "seeds": [0],
+        "max_steps": 2_000,
+        "solver_repeats": 1,
+        "test_solver_repeats": 1,
+        "test_size": 20,
+        "n_cities": 50,
+        "tpe_startup_trials": 2,
+        "smac_initial_configs": 2,
+        "smac_retrain_after": 2,
+        "smac_max_config_calls": 2,
+        "cv_repeats": 3,
+        "bootstrap_repeats": 10,
+        "progress_interval": 100,
+        "dataset_dir": "/local/rohit/datasets/tsp_500_instances",
+        "dataset_train_pool": 500,
+        "dataset_test_pool": 500,
+        "expected_runs": 32,
+        "expected_budget_calls": 2_000,
+    },
     "overtuning_2000": {
         "optimizers": list(OPTIMIZERS_V2),
         "resamplings": ["holdout", "cv5", "repeated_cv5", "bootstrap_oob"],
@@ -422,6 +488,17 @@ def _check_profiles(errors: list[str]):
             ]
         conditions = [(c["train_family"], int(c["train_size"]), c["config_space"])
                       for c in condition_records]
+        dataset_train_pool = int(cfg.get("dataset_train_pool", 150))
+        dataset_test_pool = int(cfg.get("dataset_test_pool", 100))
+        if max(size for _, size, _ in conditions) > dataset_train_pool:
+            errors.append(
+                f"{name}: largest train_size exceeds dataset_train_pool="
+                f"{dataset_train_pool}"
+            )
+        if int(cfg.get("test_size", 100)) > dataset_test_pool:
+            errors.append(
+                f"{name}: test_size exceeds dataset_test_pool={dataset_test_pool}"
+            )
         resamplings = cfg.get("resamplings", [cfg.get("resampling", "full_train")])
         count = len(cfg["optimizers"]) * len(resamplings) * len(conditions) * len(seeds)
         if count != expected["expected_runs"]:
@@ -515,9 +592,13 @@ def _check_environment(errors: list[str]):
                 errors.append(f"missing v2 dependency {module}: {exc}")
 
     data_dir = Path(os.environ.get("DATA_DIR", "/local/rohit/datasets/tsp"))
+    dataset_n_cities = int(os.environ.get("DATASET_N_CITIES", "50"))
+    dataset_train_pool = int(os.environ.get("DATASET_TRAIN_POOL", "150"))
+    dataset_test_pool = int(os.environ.get("DATASET_TEST_POOL", "100"))
+    expected_references = 3 * (dataset_train_pool + dataset_test_pool)
     candidates = [data_dir / "best_known" / "best_known.csv"]
     candidates.extend(
-        data_dir / "instances" / f"{family}_50_{role}.npz"
+        data_dir / "instances" / f"{family}_{dataset_n_cities}_{role}.npz"
         for family in ("uniform", "clustered", "mixed")
         for role in ("train", "test")
     )
@@ -528,6 +609,7 @@ def _check_environment(errors: list[str]):
             return False
 
     if all(is_readable_file(path) for path in candidates):
+        import numpy as np
         import pandas as pd
         try:
             references = pd.read_csv(candidates[0])
@@ -535,16 +617,36 @@ def _check_environment(errors: list[str]):
         except (OSError, KeyError, pd.errors.ParserError) as exc:
             errors.append(f"could not validate best-known table {candidates[0]}: {exc}")
         else:
-            if len(references) != 750 or unique_ids != 750:
+            if len(references) != expected_references or unique_ids != expected_references:
                 errors.append(
                     f"best-known table is incomplete at {candidates[0]}: "
-                    f"rows={len(references)}, unique_ids={unique_ids} (expected 750)"
+                    f"rows={len(references)}, unique_ids={unique_ids} "
+                    f"(expected {expected_references})"
                 )
             else:
-                print(
-                    f"OK complete TSP dataset detected at {data_dir} "
-                    "(6 pools, 750 references)"
-                )
+                expected_pool_sizes = [
+                    dataset_train_pool, dataset_test_pool,
+                    dataset_train_pool, dataset_test_pool,
+                    dataset_train_pool, dataset_test_pool,
+                ]
+                try:
+                    actual_pool_sizes = []
+                    for pool_path in candidates[1:]:
+                        with np.load(pool_path, allow_pickle=False) as pool:
+                            actual_pool_sizes.append(len(pool["ids"]))
+                except (OSError, KeyError, ValueError) as exc:
+                    errors.append(f"could not validate instance pools at {data_dir}: {exc}")
+                else:
+                    if actual_pool_sizes != expected_pool_sizes:
+                        errors.append(
+                            f"instance-pool sizes at {data_dir} are {actual_pool_sizes}, "
+                            f"expected {expected_pool_sizes}"
+                        )
+                    else:
+                        print(
+                            f"OK complete TSP dataset detected at {data_dir} "
+                            f"(6 pools, {expected_references} references)"
+                        )
     else:
         print(f"WARN TSP dataset missing/incomplete at {data_dir}; "
               "the launcher will generate it")
@@ -593,6 +695,8 @@ def _check_workflow_contract(errors: list[str]):
         "configs/bovsrs_resampling_smoke.yaml",
         "configs/overtuning_2000.yaml",
         "configs/overtuning_2000_smoke.yaml",
+        "configs/overtuning_500_instances_5seeds.yaml",
+        "configs/overtuning_500_instances_5seeds_smoke.yaml",
         "scripts/check_v2_completion.py",
         "slurm/setup_env.sh",
         "slurm/run_local.sh",

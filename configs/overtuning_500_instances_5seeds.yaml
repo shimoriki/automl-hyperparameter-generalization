@@ -1,0 +1,66 @@
+# Five-seed large-instance-pool factorial.
+#
+# 4 configurators x 4 instance-resampling methods x 7 training sizes
+# x 5 matched seeds = 560 runs.
+#
+# This extends the same deterministic synthetic families to 500 train and 500
+# test instances per family.  TSP size remains 50 cities; "n" below is the
+# number of training instances available to the configurator.  Retaining n=5
+# alongside n=500 is essential: the small-data cells expose overtuning while
+# the large-data cells show whether it disappears as estimator variance falls.
+#
+# Every cell receives the same 50,000 optimization SA-call cap.  Per-condition
+# n_trials is therefore 50,000 / train_size.  Test evaluation remains
+# analysis-only and is never returned to any configurator.
+optimizers: [random, optuna_tpe, smac_bo, smac_aac]
+resamplings: [holdout, cv5, repeated_cv5, bootstrap_oob]
+conditions:
+  - train_family: mixed
+    train_size: 5
+    config_space: large_fixed_2opt
+    n_trials: 10000
+  - train_family: mixed
+    train_size: 10
+    config_space: large_fixed_2opt
+    n_trials: 5000
+  - train_family: mixed
+    train_size: 25
+    config_space: large_fixed_2opt
+    n_trials: 2000
+  - train_family: mixed
+    train_size: 50
+    config_space: large_fixed_2opt
+    n_trials: 1000
+  - train_family: mixed
+    train_size: 100
+    config_space: large_fixed_2opt
+    n_trials: 500
+  - train_family: mixed
+    train_size: 250
+    config_space: large_fixed_2opt
+    n_trials: 200
+  - train_family: mixed
+    train_size: 500
+    config_space: large_fixed_2opt
+    n_trials: 100
+seeds: [0, 1, 2, 3, 4]
+solver_repeats: 1
+# Five hundred test instances stabilize the mean enough that one solver repeat
+# is preferable to tripling analysis cost; these calls never enter the budget.
+test_solver_repeats: 1
+test_size: 500
+n_cities: 50
+max_steps: 10000
+tpe_startup_trials: 10
+smac_initial_configs: 10
+smac_retrain_after: 8
+smac_max_config_calls: 8
+cv_repeats: 3
+bootstrap_repeats: 10
+progress_interval: 250
+
+# Dataset requirements consumed by slurm/run_local.sh.  A separate directory
+# preserves the original 150-train/100-test pools and their best-known table.
+dataset_dir: /local/rohit/datasets/tsp_500_instances
+dataset_train_pool: 500
+dataset_test_pool: 500

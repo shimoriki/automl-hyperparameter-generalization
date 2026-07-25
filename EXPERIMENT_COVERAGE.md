@@ -23,6 +23,10 @@ factorial study:
   42 matched seeds and a predeclared 10,000-SA-call cap. It targets the small-
   data/longer-budget mechanisms identified by Schneider et al.; it never uses
   test observations to decide when to stop.
+- **v2 five-seed large-pool factorial (560 requested runs):** crosses all four
+  configurators and resampling methods at n=5, 10, 25, 50, 100, 250, and 500
+  using five paired seeds, a 50,000-SA-call cap, and separate deterministic
+  pools of 500 train plus 500 unseen-test instances per family.
 
 ## Requirement mapping
 
@@ -38,7 +42,7 @@ factorial study:
 | Anytime/trajectory behavior | v2 reports validation-selected incumbent trajectories, an explicitly post-hoc test envelope, AUC, rank, and budget-to-target. |
 | Overtuning probability and magnitude | v2 reports absolute overtuning frequency and relative-overtuning magnitude over budget and at the final budget. |
 | Stable relative-overtuning denominator | New v2 runs use one shared, analysis-only default SA configuration for all configurators. Runs with less than 0.001 test improvement from that reference are excluded from the reported relative ratio, following Schneider et al. Section 5. Raw ratios, reference cost/mode, and eligibility remain in the CSV. |
-| Dataset/training-set size | The v2 primary factorial fixes n=25; the completed size profile covers n=10/25/50 and the overtuning-focused profile covers n=5/10/25. |
+| Dataset/training-set size | The v2 primary factorial fixes n=25; the completed size profile covers n=10/25/50; the overtuning-focused profile covers n=5/10/25; and the five-seed large-pool profile spans n=5 through 500. |
 | Evaluation/data distribution | v2 uses disjoint deterministic uniform, clustered, and mixed TSP pools. The primary score uses the same mixed unseen-test pool; family-specific scores are retained for transfer analysis. |
 | Optimizer and parameter-space effects | v2 compares four configurators in fixed-2-opt (11 parameters) and full (15 parameters) spaces and summarizes final parameter shifts. |
 | Tuning-budget effect | v2 analyzes 25/50/75/100% checkpoints and continuous trajectories on the common SA-call axis. These are repeated measurements from a run, not four independent budget experiments. |
@@ -80,6 +84,10 @@ would answer different questions and should remain separate follow-ups.
 - `overtuning_2000_smoke` is 48 runs and `overtuning_2000` is 2,016 runs.
   They reuse the same pools, focus on the fixed-2opt space, and use a common
   10,000-SA-call cap for n=5/10/25.
+- `overtuning_500_instances_5seeds_smoke` is 32 runs and
+  `overtuning_500_instances_5seeds` is 560 runs. They use the separate
+  `/local/rohit/datasets/tsp_500_instances` pool, fixed-2opt space, and a common
+  50,000-SA-call cap for n=5/10/25/50/100/250/500.
 - The old configurator-only profiles remain available but are not mixed into
   the factorial results.
 - Every run writes an individual log, start/end identity, periodic progress, a

@@ -50,6 +50,16 @@
 > configuration, so configurator-specific first proposals cannot distort the
 > denominator. See `EXPERIMENT_V2.md` for design and completion checks.
 
+> **Current five-seed / 500-instance comparison:**
+> `overtuning_500_instances_5seeds` contains 560 runs: all 4 configurators x
+> all 4 instance-resampling methods x n={5,10,25,50,100,250,500} x 5 paired
+> seeds. Every cell receives 50,000 optimization SA calls. The launcher creates
+> a separate deterministic pool with 500 train and 500 unseen-test instances
+> per family at `/local/rohit/datasets/tsp_500_instances`; the original dataset
+> is not overwritten. Run `overtuning_500_instances_5seeds_smoke` first (32
+> extreme-size cells), then the 560-run profile. Five seeds support the requested
+> visual comparison, but uncertainty estimates remain exploratory.
+
 ---
 
 ## Background
