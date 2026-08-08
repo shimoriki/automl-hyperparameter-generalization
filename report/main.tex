@@ -1,0 +1,689 @@
+% HINT: you may use the 'review' option to activate line numbering
+% (\documentclass[review]{MALEO_report})
+\documentclass{MALEO_report}
+
+% includes/preamble.tex is the right place to add new packages etc.
+\input{includes/preamble}
+
+% import commenting macros
+\input{includes/macros/commenting}
+
+% notation macros for this report
+\newcommand{\Ptrain}{\Pi_{\mathrm{train}}}
+\newcommand{\Ptest}{\Pi_{\mathrm{test}}}
+\newcommand{\thehat}{\hat{\theta}}
+\newcommand{\ot}{\mathrm{ot}}
+\newcommand{\ote}{\widetilde{\mathrm{ot}}}
+\newcommand{\gapm}{\mathrm{gap}}
+\newcommand{\cost}{c}
+\newcommand{\Emph}[1]{\textit{#1}}
+
+% metadata
+\title{Does Better Resampling Reduce Configuration Overtuning in Bayesian-Optimization-Based Algorithm Configuration?}
+\subtitle{Seminar: Automated Algorithm Configuration -- Topic 5: Configuration Generalization}
+\author{Anmol Mathur \and Rohit Mamgain}
+
+\institute{Paderborn University, Germany\\
+\email{\{anmol.mathur, rohit.mamgain\}@campus.uni-paderborn.de}}
+
+% source file(s) with bibliography entries
+\addbibresource{bib.bib}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Algorithm configurators are trained on a fixed set of problem instances, and configurations that
+excel on those instances need not generalize to unseen ones--the algorithm-configuration (AAC)
+analogue of overfitting. \textcite{SchneiderBischlFeurer2025} recently formalized this effect for
+hyperparameter optimization (HPO) under the name \Emph{overtuning}. We adapt their framework to AAC
+($\theta$ instead of $\lambda$, instance pools $\Ptrain/\Ptest$ instead of validation/test data) and
+ask one question: \Emph{does a better instance-resampling strategy reduce configuration overtuning in
+Bayesian-optimization-based AAC?} We study Simulated Annealing on the Euclidean TSP and run a complete
+factorial of $4$ configurators (Random Search, Optuna TPE, SMAC-BO, SMAC-AAC) $\times$ $4$ resampling
+strategies (holdout, $5$-fold, repeated $5$-fold, bootstrap out-of-bag) $\times$ $7$ training-pool
+sizes ($n\in\{5,\dots,500\}$) $\times$ $5$ seeds ($560$ runs), plus a $240$-run
+full-configuration-space expansion that introduces train/test distribution shift. Overtuning is
+\Emph{common but mild}: $60.7\%$ of runs overtune, but the median magnitude is $6\times10^{-4}$
+tour-gap units. A logistic mixed-effects model shows that more sophisticated resampling sharply
+reduces the \Emph{odds} of overtuning (bootstrap OOB vs.\ holdout: odds ratio $0.18$, $p<0.001$) and
+that larger pools help ($p<0.001$)--mirroring the HPO findings of \textcite{SchneiderBischlFeurer2025}--while
+model-based configurators overtune \Emph{more often} than Random Search yet generalize \Emph{better}
+on final test cost. Crucially, we show that the flat relative-overtuning ECDF of our preliminary study
+is a \Emph{reference-normalization artifact}: normalized against a sensible default rather than a
+pathological one, relative overtuning recovers a Schneider-comparable distribution ($1.6$--$16.6\%$
+severe) that cleanly separates the strategies (holdout $0.061$ vs.\ bootstrap OOB $0.004$). We close
+with concrete training/test-set design guidelines for AAC.
+\end{abstract}
+
+% =====================================================================
+\section{Introduction}
+\label{sec:intro}
+
+Automated algorithm configuration (AAC) searches a parameter space $\Theta$ of a target algorithm for
+a configuration $\theta$ that performs well on a distribution of problem
+instances~\cite{HutterEtAl2009,HutterHoosLeytonBrown2011,EggenspergerLindauerHutter2019}. Because the
+true instance distribution is inaccessible, a configurator is trained on a finite set of training
+instances $\Ptrain$ and its quality is \Emph{estimated} by running the target algorithm on those
+instances. This creates the same tension that afflicts machine learning: a configuration that
+minimizes the \Emph{training} estimate may fail to generalize to unseen instances $\Ptest$. In HPO
+this is called overfitting; \textcite{SchneiderBischlFeurer2025} give it a precise, trajectory-based
+definition--\Emph{overtuning}--and show empirically that it is more common than assumed, usually mild
+but occasionally severe (severe in $\approx 10\%$ of HPO runs).
+
+The seminar prompt (Topic~5, \Emph{Configuration Generalization}) asks us to empirically characterize
+this behaviour in AAC, explain \Emph{when} and \Emph{why} it happens, and derive practical
+training/test-set design guidelines. In HPO the estimator of generalization is a resampling strategy
+(holdout, cross-validation) over data splits; its variance controls how easily the optimizer chases
+noise rather than true quality. The AAC analogue is the choice of \Emph{which training instances} a
+configuration is evaluated on. This motivates our research question:
+
+\begin{quote}
+\textbf{RQ.} Does a better (lower-variance) instance-resampling strategy reduce configuration
+overtuning in Bayesian-optimization-based AAC?
+\end{quote}
+
+\noindent To answer it convincingly we need three things, and this report is organized around
+providing them. First, a \Emph{faithful port} of Schneider et al.'s definitions to AAC
+(Section~\ref{sec:background}), so that our numbers are directly comparable to theirs. Second, a
+\Emph{controlled testbed} (Simulated Annealing on synthetic TSP, Section~\ref{sec:setup}) in which
+train/test separation is exact and overtuning is measurable. Third, \Emph{enough runs} to separate the
+effect of the resampling strategy from the confounds of training-pool size, instance composition, and
+the configurator itself--hence the $560$-run factorial and the $240$-run expansion. Our headline
+finding is that better resampling \Emph{does} reduce overtuning--strongly in \Emph{frequency} and in
+the generalization gap for the low-variance estimators--but that its effect on relative-overtuning
+\Emph{magnitude} was hidden in our preliminary study by a normalization issue that we diagnose and
+correct. Throughout, we contrast every AAC number with the HPO numbers of
+\textcite{SchneiderBischlFeurer2025} and, for reshuffling, with \textcite{NaglerSchneiderBischlFeurer2024}.
+
+% =====================================================================
+\section{Background}
+\label{sec:background}
+
+\subsection{HPO versus AAC}
+HPO tunes hyperparameters $\lambda$ of an ML model; a resampling strategy splits a dataset into
+fit/validation folds, the model is trained on the fit fold, and validation error estimates
+generalization. AAC tunes parameters $\theta$ of an algorithm; there is \Emph{no model training}.
+Instead a resampling strategy partitions the training \Emph{instances}, and a configuration's quality
+is estimated by \Emph{running the solver} on instance subsets. Test error in HPO becomes performance
+on a held-out pool $\Ptest$ of unseen instances. The analogy is close enough that overtuning should
+transfer, but two differences matter for interpretation: (i)~AAC evaluates solver runs, not a fitted
+model, so there is no model-fit gap in the usual sense; (ii)~a noisy resampling estimator still lets a
+model-based configurator ``chase'' lucky instance subsets--precisely the mechanism of overtuning.
+This is \Emph{why} the resampling strategy is the natural object of study for the RQ.
+
+\subsection{Overtuning, meta-overfitting, and the generalization gap}
+\label{sec:defs}
+We adapt Definitions~3.1--3.2 of \textcite{SchneiderBischlFeurer2025} to AAC. Let a run produce
+configurations $\theta_1,\dots,\theta_T$. The \Emph{validation cost}
+$\mathrm{val}(\theta)=\cost_{\Ptrain}(\theta)$ is the resampling estimate on $\Ptrain$; the \Emph{test
+cost} $\mathrm{test}(\theta)=\cost_{\Ptest}(\theta)$ is the mean performance on a large disjoint pool
+$\Ptest$ (oracle-only, never shown to the configurator). The \Emph{incumbent} at step $t$ is the
+validation-best configuration so far, $\thehat_t=\arg\min_{i\le t}\mathrm{val}(\theta_i)$, so
+$\mathrm{val}(\thehat_t)$ is non-increasing by construction. With
+$\mathrm{val}_t=\mathrm{val}(\thehat_t)$ and $\mathrm{test}_t=\mathrm{test}(\thehat_t)$ we define
+\begin{align}
+  \text{generalization gap (meta-overfitting):}\quad & \gapm_t = \mathrm{test}_t - \mathrm{val}_t, \\
+  \text{overtuning:}\quad & \ot_t = \mathrm{test}_t - \min_{t'\le t}\mathrm{test}_{t'} \;\ge 0, \\
+  \text{relative overtuning:}\quad & \ote_t = \frac{\ot_t}{\mathrm{test}(\theta_{\mathrm{ref}}) - \min_{t'\le t}\mathrm{test}_{t'}}.
+  \label{eq:relot}
+\end{align}
+Overtuning ($\ot_t$) measures how much worse the current incumbent is on the test pool than the best
+incumbent seen \Emph{earlier in the same run}: a strictly positive value means an earlier incumbent
+would have generalized better. Relative overtuning ($\ote_t$) normalizes this by the total test-side
+progress achievable from a reference configuration $\theta_{\mathrm{ref}}$, which Schneider et al.\
+allow to be the first incumbent $\thehat_1$ or an explicit default. $\ote_t=0$ means no overtuning;
+$\ote_t\ge 1$ (``severe'') means overtuning has erased \Emph{all} tuning progress. Following the paper,
+$\ote_t$ is reported only when the denominator exceeds a stability threshold $\varepsilon=10^{-3}$. As
+Section~\ref{sec:results-ref} shows, the \Emph{choice of $\theta_{\mathrm{ref}}$} is decisive in AAC,
+and getting it wrong is exactly what hid overtuning in our preliminary results.
+
+% =====================================================================
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{Overtuning in HPO.}
+\textcite{SchneiderBischlFeurer2025} formally define overtuning and reanalyze large-scale HPO benchmarks.
+Their headline results are the reference points for this report: overtuning occurs in $\approx 40\%$ of
+runs, is usually mild but severe in $\approx 10\%$; more sophisticated resampling (5-fold, repeated CV)
+and larger datasets reduce both odds and magnitude; and Bayesian optimization overtunes slightly more
+\Emph{often} than Random Search but with smaller \Emph{magnitude}. They also warn (Appendix~A) that
+relative overtuning is \Emph{scale-sensitive}: when attainable improvement is small the metric can
+overstate severity. We show the mirror-image effect in AAC, where attainable improvement is enormous.
+
+\paragraph{Reshuffling.}
+\textcite{NaglerSchneiderBischlFeurer2024} propose reshuffling resampling splits at every optimizer step
+and show it improves HPO generalization, especially for holdout. \textcite{SchneiderBischlFeurer2025}
+re-examine this: overall reshuffling \Emph{slightly increases} overtuning odds ($+0.044$) and extent
+($+0.052$), but in the specific holdout/ROC-AUC regime it \Emph{strongly reduces} them ($-0.265$ odds,
+$-0.269$ extent) and reduces test regret. Our resampling ladder includes repeated CV, whose re-drawn
+folds across repeats are the closest fixed-plan analogue to reshuffling; we discuss the link in
+Section~\ref{sec:discussion}.
+
+\paragraph{Algorithm configuration.}
+\textcite{EggenspergerLindauerHutter2019} catalogue AAC pitfalls and best practices--notably disjoint
+train/test instance sets and never letting test performance influence the configurator, invariants we
+enforce throughout. The model-based configurators we compare are Optuna's
+TPE~\cite{AkibaEtAl2019Optuna}, SMAC's random-forest BO and its native racing/intensification
+configurator~\cite{Lindauer2022SMAC3,HutterHoosLeytonBrown2011}, benchmarked against Random
+Search~\cite{BergstraBengio2012}. \textcite{CawleyTalbot2010} first described the selection bias
+underlying overtuning; \textcite{Makarova2021} study overfitting and early stopping in BO. General HPO
+background follows \textcite{FeurerHutter2019,Bischl2023HPO}.
+
+% =====================================================================
+\section{Methodology}
+\label{sec:method}
+
+All definitions below are taken \Emph{verbatim from our implementation} (\texttt{metrics.py},
+\texttt{resampling\_v2.py}, \texttt{space\_v2.py}), not paraphrased, so that the reported statistics
+are exactly the quantities computed by the pipeline.
+
+\subsection{Performance metric}
+For a configuration $\theta$ and instance $\pi$ the solver returns a tour whose length is normalized
+against a best-known reference (20-restart nearest-neighbour followed by 2-opt):
+\begin{equation}
+  m(\theta,\pi) = \frac{\mathrm{tour}(\theta,\pi) - \mathrm{bk}(\pi)}{\mathrm{bk}(\pi)}.
+\end{equation}
+A gap of $0$ matches the reference; higher is worse. Normalization only needs to be consistent, so the
+occasional slightly negative gap (the extended solver beating the reference) is legitimate. The cost of
+$\theta$ on an instance set $S$ is the mean gap $\cost_S(\theta)=\frac{1}{|S|}\sum_{\pi\in S}m(\theta,\pi)$.
+
+\subsection{Resampling strategies and the fair-budget unit}
+A resampling \Emph{plan} is built \Emph{once} per run (fixed across all trials, so within-run
+comparison is fair) and defines the instance subsets on which each proposed configuration is
+evaluated; validation cost is the mean of subset means. We compare four strategies spanning the
+variance spectrum (Table~\ref{tab:resampling})--this ladder is the operationalization of ``better
+resampling'' in the RQ. Because the strategies cost different numbers of solver calls per proposal, we
+count \Emph{all} budgets in \Emph{SA solver calls} (one configuration $\times$ one instance $\times$
+one seed), never in ``iterations''. This is the standard fair unit in AAC and is essential for
+comparing fixed-budget arms against SMAC's intensifier, which deliberately spends less than a full
+training pass on bad configurations.
+
+\begin{table}[t]
+  \centering
+  \renewcommand{\arraystretch}{1.15}
+  \begin{tabular}{@{}llcl@{}}
+    \toprule
+    Strategy & Construction & Variance & Calls / proposal ($n{=}25$)\\
+    \midrule
+    Holdout          & random $20\%$ validation subset, one group      & highest & $5$\\
+    5-fold CV        & $5$ disjoint folds, evaluate each               & medium  & $25$\\
+    Repeated 5-fold  & $3\times$ 5-fold with distinct seeds            & low     & $75$\\
+    Bootstrap OOB    & $10$ bootstrap draws, out-of-bag evaluation     & low     & $\approx 90$\\
+    \bottomrule
+  \end{tabular}
+  \caption{The four instance-resampling strategies, ordered by decreasing estimator variance. \Emph{Why
+  these four:} they mirror the holdout / 5-fold / repeated-CV ladder of \textcite{SchneiderBischlFeurer2025}
+  and let us test whether lower estimator variance (at the cost of more solver calls per proposal)
+  reduces overtuning.}
+  \label{tab:resampling}
+\end{table}
+
+\subsection{Overtuning metrics and the reference configuration}
+The per-run trajectory metrics $\gapm_t,\ot_t,\ote_t$ are exactly Eqs.~(2)--(4). A run is
+\Emph{overtuned} if $\ot_T>10^{-4}$ and \Emph{severely overtuned} if it is eligible
+($\text{denominator}\ge 10^{-3}$) and $\ote_T\ge1$. We compute $\ote_T$ against two references: the
+run's own first incumbent, and an explicit shared default configuration--exactly the two options
+Definition~3.2 permits. Because the denominator of Eq.~\eqref{eq:relot} is
+$\mathrm{test}(\theta_{\mathrm{ref}})-\min\mathrm{test}$, the reference sets the \Emph{scale} of $\ote$;
+Section~\ref{sec:results-ref} shows this is the single most important modelling choice for the metric
+in AAC.
+
+% =====================================================================
+\section{Experimental Setup}
+\label{sec:setup}
+
+\paragraph{Why TSP and Simulated Annealing.}
+We tune \Emph{Simulated Annealing} (SA) for the Euclidean TSP because the pairing gives us exactly what
+the RQ needs: TSP lets us \Emph{synthesize} arbitrarily many disjoint train/test instances with full
+control over their distribution, and SA has a parameter space where small changes cause large,
+measurable performance differences--so overtuning has a clear, quantifiable effect. Instances have
+$50$ cities in three families: \Emph{uniform} (points uniform in $[0,1]^2$), \Emph{clustered} ($3$--$5$
+Gaussian clusters), and \Emph{mixed} (half/half); each family provides $500$ training and $500$
+disjoint test instances.
+
+\paragraph{Configuration spaces.}
+The solver exposes $15$ parameters (temperature, cooling rate, min-temperature, iterations per
+temperature, a $4$-way move-probability simplex \{swap, insert, 2-opt, or-opt\}, initialization,
+restarts and ILS-style perturbation, optional periodic reheating). Two views are used: \Emph{full}
+tunes all $15$; \Emph{large\_fixed\_2opt} fixes the move mixture to pure 2-opt and tunes the remaining
+$11$ schedule/construction/restart parameters. Fixing the move type removes a large discrete
+``discover-2-opt'' cliff that otherwise dominates the signal, which is \Emph{why} the primary study
+uses \texttt{large\_fixed\_2opt}; the expansion uses the \Emph{full} space precisely to reintroduce a
+harder, higher-capacity search. The space deliberately contains large genuinely-bad regions next to a
+narrow high-quality regime, so Random Search keeps paying for bad regions while a model-based
+configurator can learn to avoid them--the setting in which model-based AAC is worth studying.
+
+\paragraph{Configurators.}
+Four arms optimize the same space on the same instances under the same total SA-call budget:
+\Emph{Random Search} (Optuna \texttt{RandomSampler}); \Emph{Optuna TPE} (multivariate TPE);
+\Emph{SMAC-BO} (random-forest Bayesian optimization, fixed-budget protocol); and \Emph{SMAC-AAC}
+(SMAC's \Emph{native intensification}, which races configurations across (instance, seed) pairs and
+decides where to spend budget). The configurator never sees test cost; canonical test/validation
+re-evaluations are analysis-only and excluded from the budget. Including all four lets us answer the
+RQ's sub-questions about BO-vs-RS and Optuna-vs-SMAC directly.
+
+\paragraph{Two studies (and why each).}
+\textbf{(A) Primary factorial ($560$ runs)} $=4$ configurators $\times$ $4$ resampling strategies
+$\times$ $7$ training sizes $n\in\{5,10,25,50,100,250,500\}$ $\times$ $5$ seeds, in
+\texttt{large\_fixed\_2opt} on the mixed family, with a $50{,}000$-SA-call budget and a $500$-instance
+test pool per family. This clean, fully-crossed design is what lets us attribute effects to the
+resampling strategy while \Emph{controlling} for size and configurator; it underlies
+Sections~\ref{sec:results-prev}--\ref{sec:results-budget}. \textbf{(B) Shift expansion ($240$ runs)}
+$=$ Random Search and TPE in the \Emph{full} $15$-parameter space, training families
+$\{$uniform, clustered, mixed$\}$, sizes $n\in\{10,25\}$, $5$ seeds, all four resampling strategies.
+Because every trajectory logs the incumbent's test cost on \Emph{all three} families, overtuning can be
+recomputed under train/test distribution shift--which is \Emph{why} we added it: to test whether
+composition/shift and a larger space amplify overtuning (Section~\ref{sec:results-shift}). SMAC arms are
+absent from~(B) because SMAC/pyrfr does not build on the Windows execution environment; study~(A) covers
+all four configurators.
+
+\paragraph{Reproducibility.}
+Seeds fix the training subsample, the sampler, and the common-random-number solver-seed stream;
+validation and test use disjoint seed streams, and test instances never enter a resampling plan. \Emph{All}
+summary statistics below are recomputed from the raw per-run trajectories, not from the earlier
+presentation slides--a distinction that matters, because some slide numbers did not survive
+(Section~\ref{sec:results-prev}).
+
+% =====================================================================
+\section{Results}
+\label{sec:results}
+
+We first correct the preliminary ``headline'' number (\Emph{what was taken and why it changed}), then
+answer the RQ through resampling, size, configurator, and reference-normalization analyses, and finally
+report the shift expansion. Each subsection states the comparison made, the number it yields, and how
+that number bears on the RQ.
+
+\subsection{What did \Emph{not} replicate from the preliminary study}
+\label{sec:results-prev}
+Our preliminary presentation reported, on an older $4$-parameter \texttt{fixed\_2opt} space at a
+$50$-trial budget, mean relative overtuning of $13.7\%$ for holdout falling to $3.5\%$ for repeated
+CV--a large, clean resampling effect and the slide ``headline''. \Emph{This number did not survive}
+the move to the final $11$-parameter \texttt{large\_fixed\_2opt} space and larger budget. In the final
+data the mean relative overtuning (original normalization) is $\le 0.3\%$ for every strategy and the
+maximum over all $560$ runs is $0.017$. The cause is \Emph{not} an absence of overtuning but the wider
+schedule ranges of the enlarged space: the first incumbent (a random draw) is now catastrophic
+($\mathrm{test}\approx1.9$ tour-gap units), inflating the denominator of Eq.~\eqref{eq:relot} and
+crushing $\ote$ toward zero. This is exactly the reference/denominator effect we had already flagged in
+the preliminary backup slides, now biting the ``controlled'' condition itself. We report it up front
+because honesty about what changed is part of the deliverable; Sections~\ref{sec:results-resamp} and
+\ref{sec:results-ref} show overtuning is nonetheless present and clearly ordered by resampling once
+measured appropriately.
+
+\subsection{Prevalence: overtuning is common but mild}
+Across the $560$ runs, $60.7\%$ overtune ($\ot_T>10^{-4}$), but the magnitude is small: median
+$\ot_T=6.3\times10^{-4}$, mean $3.3\times10^{-3}$, maximum $3.3\times10^{-2}$ tour-gap units. Compared
+with HPO~\cite{SchneiderBischlFeurer2025}, overtuning is \Emph{more frequent} in our AAC setting
+($60.7\%$ vs.\ $\approx 40\%$) but the severe tail is absent under the original normalization--a
+difference we trace entirely to normalization scale in Section~\ref{sec:results-ref}, not to a genuine
+absence of severe cases.
+
+\subsection{Effect of the resampling strategy: the core of the RQ}
+\label{sec:results-resamp}
+This is the decisive comparison. Table~\ref{tab:resampling-results} and Fig.~\ref{fig:abs-ecdf} pool
+all configurators, sizes, and seeds so that only the resampling strategy varies. Overtuning frequency
+falls monotonically from holdout ($77.1\%$) through 5-fold CV ($65.0\%$) and repeated CV ($52.1\%$) to
+bootstrap OOB ($48.6\%$); mean absolute overtuning falls in lockstep ($4.8\to2.1\times10^{-3}$). \Emph{How
+this proves the RQ:} the ECDF of absolute overtuning (Fig.~\ref{fig:abs-ecdf}) is reference-free--no
+normalization choice can bias it--and the bootstrap-OOB curve stochastically dominates the holdout
+curve, i.e.\ better resampling yields uniformly less overtuning. Paired contrasts (matched by
+configurator$\times$size$\times$seed, $n{=}140$ pairs, Wilcoxon) confirm that repeated CV and bootstrap
+OOB significantly reduce the generalization gap relative to holdout (mean reductions $2.1$ and
+$3.2\times10^{-3}$; $p=1.4\times10^{-3}$ and $1.4\times10^{-5}$). Plain 5-fold CV is the honest
+exception: it lowers overtuning \Emph{frequency} but its mean generalization \Emph{gap} is slightly
+\Emph{larger} than holdout's ($9.5$ vs.\ $6.9\times10^{-3}$; paired difference $-2.6\times10^{-3}$,
+$p=7.6\times10^{-6}$). So ``more folds always help'' is too strong: only the low-variance
+repeated/bootstrap estimators reduce the gap, while single 5-fold CV trades gap for frequency. This
+nuance directly revises the preliminary claim that ``CV reduces the gap $3$--$5\times$''.
+
+\begin{table}[t]
+  \centering
+  \renewcommand{\arraystretch}{1.15}
+  \begin{tabular}{@{}lccccc@{}}
+    \toprule
+    Strategy & $P(\text{overtune})$ & mean $\ot_T$ & median $\ot_T$ & mean $|\gapm_T|$ & mean $\ote_T$ (orig.)\\
+    \midrule
+    Holdout         & $0.771$ & $4.83\!\times\!10^{-3}$ & $1.68\!\times\!10^{-3}$ & $6.89\!\times\!10^{-3}$ & $2.6\!\times\!10^{-3}$\\
+    5-fold CV       & $0.650$ & $3.57\!\times\!10^{-3}$ & $0.83\!\times\!10^{-3}$ & $9.49\!\times\!10^{-3}$ & $1.9\!\times\!10^{-3}$\\
+    Repeated 5-fold & $0.521$ & $2.49\!\times\!10^{-3}$ & $0.29\!\times\!10^{-3}$ & $4.76\!\times\!10^{-3}$ & $1.3\!\times\!10^{-3}$\\
+    Bootstrap OOB   & $0.486$ & $2.11\!\times\!10^{-3}$ & $0.01\!\times\!10^{-3}$ & $3.74\!\times\!10^{-3}$ & $1.1\!\times\!10^{-3}$\\
+    \bottomrule
+  \end{tabular}
+  \caption{Effect of resampling strategy, pooled over configurators, sizes, and seeds ($140$ runs
+  each). Frequency and magnitude of overtuning decrease monotonically with estimator sophistication;
+  the generalization gap decreases for repeated CV and bootstrap OOB but not for single 5-fold CV.
+  This table is the primary quantitative answer to the RQ.}
+  \label{tab:resampling-results}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/overtuning_ecdf_absolute.png}
+  \caption{ECDF of absolute overtuning $\ot_T$ by resampling strategy (linear and log scale). Because
+  this measure needs no reference normalization, it is our cleanest evidence for the RQ: bootstrap OOB
+  stochastically dominates (least overtuning), holdout is dominated (most)--the same ordering
+  \textcite{SchneiderBischlFeurer2025} report for HPO.}
+  \label{fig:abs-ecdf}
+\end{figure}
+
+\subsection{Effect of training-pool size}
+\label{sec:results-size}
+We vary $n$ over $\{5,\dots,500\}$ because the analogous ``dataset size'' is Schneider et al.'s
+strongest single factor, and it is here too (Fig.~\ref{fig:size}). Overtuning frequency falls from
+$81.3\%$ at $n{=}5$ to $38.8\%$ at $n{=}500$, and the mean generalization gap collapses from
+$1.9\times10^{-2}$ to $\approx0$. The sharpest improvement is at small $n$, where holdout validation
+rests on only one or two instances--explaining \Emph{why} holdout is worst precisely where pools are
+smallest.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/overtuning_vs_size.png}
+  \caption{Generalization gap (a) and overtuning frequency (b) versus training-pool size $n$, by
+  resampling strategy. Both shrink with $n$; holdout is worst at every size. The per-cell frequency
+  curves in (b) are noisier because each point pools only $20$ runs across $5$ seeds.}
+  \label{fig:size}
+\end{figure}
+
+\subsection{Effect of the configurator (BO vs.\ RS, Optuna vs.\ SMAC3)}
+\label{sec:results-config}
+Fig.~\ref{fig:config} and Table~\ref{tab:config} separate the configurators to answer the RQ's
+optimizer sub-question. Model-based configurators overtune far \Emph{more often} than Random Search
+($28.6\%$): TPE $66.4\%$, SMAC-BO $71.4\%$, SMAC-AAC $76.4\%$. This reproduces the HPO direction of
+\textcite{SchneiderBischlFeurer2025} (BO increases the \Emph{odds} of overtuning) with a much larger
+effect. Yet more overtuning does not mean worse configurations: TPE and SMAC-BO achieve the
+\Emph{lowest} final test cost ($0.025$--$0.026$) and beat Random Search ($0.029$)--BO generalizes
+better on absolute performance even while overtuning more often, the same apparent paradox Schneider et
+al.\ note. SMAC-AAC is the instructive outlier: it has by far the best anytime AUC ($0.041$ vs.\
+$0.12$--$0.14$; its intensifier reaches good configurations fastest) but the \Emph{worst} final test
+cost ($0.032$) and the largest overtuning magnitude ($7.0\times10^{-3}$, roughly $3\times$ the
+fixed-budget arms). Racing configurations across small instance subsets converges quickly but its
+validation-selected final incumbent overspecializes--a concrete AAC manifestation of overtuning.
+
+\begin{table}[t]
+  \centering
+  \renewcommand{\arraystretch}{1.15}
+  \begin{tabular}{@{}lccccc@{}}
+    \toprule
+    Configurator & $P(\text{overtune})$ & mean $\ot_T$ & mean $|\gapm_T|$ & mean final test & mean test AUC\\
+    \midrule
+    Random Search & $0.286$ & $1.73\!\times\!10^{-3}$ & $6.28\!\times\!10^{-3}$ & $0.0292$ & $0.142$\\
+    Optuna TPE    & $0.664$ & $2.42\!\times\!10^{-3}$ & $7.20\!\times\!10^{-3}$ & $0.0253$ & $0.136$\\
+    SMAC-BO       & $0.714$ & $1.82\!\times\!10^{-3}$ & $7.06\!\times\!10^{-3}$ & $0.0258$ & $0.116$\\
+    SMAC-AAC      & $0.764$ & $7.04\!\times\!10^{-3}$ & $4.33\!\times\!10^{-3}$ & $0.0316$ & $0.041$\\
+    \bottomrule
+  \end{tabular}
+  \caption{Effect of the configurator ($140$ runs each). Model-based configurators overtune more often
+  than Random Search yet TPE and SMAC-BO generalize best; SMAC-AAC converges fastest (lowest AUC) but
+  overtunes most and generalizes worst at the final budget.}
+  \label{tab:config}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/configurator_comparison.png}
+  \caption{Configurator comparison: overtuning frequency (a), final generalization (b, lower is
+  better), and overtuning magnitude (c). Error bars are standard errors over $140$ runs. The message
+  is the BO-vs-RS trade-off: model-based search overtunes more often but--except for SMAC-AAC--finds
+  configurations that generalize better.}
+  \label{fig:config}
+\end{figure}
+
+\subsection{A mixed-effects model, and comparison with Schneider et al.}
+\label{sec:results-mixed}
+To quantify all effects \Emph{jointly} (rather than one margin at a time) we fit, on the $560$ runs, a
+logistic GLM for the probability of overtuning and a linear mixed model (random intercept per seed) for
+the magnitude, using the same predictor structure as \textcite{SchneiderBischlFeurer2025}. This is
+\Emph{why} the model exists: it isolates the resampling effect while adjusting for size and
+configurator, and it puts our coefficients on the same footing as the paper's Table~1. The forest plot
+(Fig.~\ref{fig:forest}) and Table~\ref{tab:mixed} show the signs and ordering match their HPO models
+exactly: more sophisticated resampling reduces the odds of overtuning (bootstrap OOB odds ratio
+$0.18$), larger pools reduce it (odds ratio $0.69$ per doubling of $n$), and every model-based
+configurator increases it. The \Emph{magnitudes} are larger than in HPO--our resampling coefficients
+are $-0.8$ to $-1.7$ versus their $-0.26$ to $-0.48$, and our configurator coefficients $+2.0$ to
+$+2.6$ versus their $+0.08$ to $+0.19$--indicating that in this AAC testbed both the resampling
+strategy and the configurator matter \Emph{more} for overtuning than in the tabular-HPO benchmarks.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.82\textwidth]{figures/mixed_effects_forest.png}
+  \caption{Logistic mixed-effects model of $P(\text{overtuning})$ on all $560$ runs (reference levels:
+  holdout, Random Search). Points are coefficients, bars are $95\%$ CIs. Everything left of $0$
+  (better resampling, larger pool) reduces overtuning; everything right (model-based search) increases
+  it. This single figure summarizes the answer to the RQ and its confounders.}
+  \label{fig:forest}
+\end{figure}
+
+\begin{table}[t]
+  \centering
+  \renewcommand{\arraystretch}{1.15}
+  \begin{tabular}{@{}lccc@{}}
+    \toprule
+    Predictor (reference: holdout, Random Search) & GLM logit $\hat\beta$ & odds ratio & Schneider HPO $\hat\beta$\\
+    \midrule
+    5-fold CV            & $-0.81^{**}$ & $0.45$ & $-0.29$\\
+    Repeated 5-fold CV   & $-1.53^{***}$ & $0.22$ & $-0.48$\\
+    Bootstrap OOB        & $-1.73^{***}$ & $0.18$ & --\\
+    Optuna TPE           & $+1.99^{***}$ & $7.3$ & --\\
+    SMAC-BO              & $+2.27^{***}$ & $9.7$ & $+0.19$ (SMAC3)\\
+    SMAC-AAC             & $+2.59^{***}$ & $13.3$ & --\\
+    $\log_2 n$ (pool size) & $-0.38^{***}$ & $0.69$ & $<0$ (larger data)\\
+    \bottomrule
+  \end{tabular}
+  \caption{Logistic GLM for $P(\text{overtuning})$ on the $560$ runs. Signs and ordering reproduce
+  \textcite{SchneiderBischlFeurer2025}; magnitudes are larger. Significance: $^{*}p{<}0.05$,
+  $^{**}p{<}0.01$, $^{***}p{<}0.001$.}
+  \label{tab:mixed}
+\end{table}
+
+\subsection{Relative overtuning is a reference-normalization artifact}
+\label{sec:results-ref}
+We now explain \Emph{why} the preliminary ECDF looked flat and \Emph{how} the corrected view still
+proves the RQ. The absent severe tail is entirely due to the reference configuration in
+Eq.~\eqref{eq:relot}. The study's shared default is an under-powered SA configuration (50 iterations,
+cooling $0.95$) whose test cost we measured at $\approx1.9$ tour-gap units; the first random incumbent
+is comparably bad. Dividing by $\approx1.9$ forces every $\ote_T$ toward $0$. A \Emph{sensible}
+pre-tuning default--the kind a practitioner would actually start from--has a test cost of only
+$\approx0.05$ (we measured several reasonable SA defaults in the range $0.05$--$0.16$). Re-normalizing
+the \Emph{same $560$ runs} against such a reference recovers a Schneider-comparable distribution
+(Table~\ref{tab:refsens}, Fig.~\ref{fig:refsens}): the median relative overtuning rises from $0.0003$
+to $0.026$, the severe fraction rises to $1.6\%$ (and to $16.6\%$ against a slightly sharper $0.03$
+reference, bracketing Schneider's $\approx10\%$), and--critically for the RQ--the strategies separate
+cleanly: median $\ote_T$ of $0.061$ (holdout), $0.029$ (5-fold CV), $0.013$ (repeated CV), $0.004$
+(bootstrap OOB), a $15\times$ spread. This is precisely the scale-sensitivity Schneider et al.\ warn of
+in their Appendix~A, in the opposite direction: because AAC tuning progress is enormous, the metric
+\Emph{understates} severity unless the reference is chosen sensibly. We therefore report both
+normalizations and treat absolute overtuning, frequency, and the generalization gap as the primary
+evidence.
+
+\begin{table}[t]
+  \centering
+  \renewcommand{\arraystretch}{1.15}
+  \begin{tabular}{@{}lccc@{}}
+    \toprule
+    Reference config.\ (test cost) & eligible runs & severe ($\ote_T\!\ge\!1$) & median $\ote_T$\\
+    \midrule
+    First incumbent / shared default ($\approx1.9$) & $560$ & $0\ (0.0\%)$ & $0.0003$\\
+    Sensible default ($\approx0.10$)                & $560$ & $0\ (0.0\%)$ & $0.008$\\
+    Sensible default ($\approx0.05$)                & $554$ & $9\ (1.6\%)$ & $0.026$\\
+    Decent default ($\approx0.03$)                  & $505$ & $84\ (16.6\%)$ & $0.107$\\
+    \bottomrule
+  \end{tabular}
+  \caption{Relative-overtuning reference sensitivity on the \Emph{same} $560$ runs. The flat ECDF is an
+  artifact of a pathological reference; a sensible default recovers a Schneider-comparable severe tail.
+  This is what was ``taken'' from the preliminary study and corrected.}
+  \label{tab:refsens}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/relot_reference_sensitivity.png}
+  \caption{ECDF of relative overtuning under (a) the original reference ($\approx1.9$; all mass at $0$,
+  which is why the preliminary plot looked empty) and (b) a sensible default reference ($\approx0.05$).
+  The two panels use the identical $560$ runs. Under a sensible reference the strategies separate and a
+  severe tail ($\ote_T\ge1$) appears, matching \textcite{SchneiderBischlFeurer2025} and confirming the RQ
+  even on the ``headline'' metric.}
+  \label{fig:refsens}
+\end{figure}
+
+\subsection{Overtuning over the tuning budget}
+\label{sec:results-budget}
+Fig.~\ref{fig:budget} tracks overtuning frequency along the SA-call budget--the AAC analogue of
+Schneider et al.'s ``HPO iterations'' factor. It rises from $48.4\%$ at $25\%$ of budget to $60.7\%$ at
+full budget, with the increase concentrated early, consistent with their ``longer tuning increases
+overtuning, with diminishing returns'' (inverted-U) pattern. Holdout is above the other strategies at
+every checkpoint, so the resampling ordering is stable across the whole trajectory, not just at the
+end.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.62\textwidth]{figures/overtuning_over_budget.png}
+  \caption{Overtuning frequency versus fraction of SA-call budget, by resampling strategy. Overtuning
+  accrues mostly in the first quarter of the budget, and holdout leads throughout.}
+  \label{fig:budget}
+\end{figure}
+
+\subsection{Shift expansion: instance-family composition and the full space}
+\label{sec:results-shift}
+The $240$-run expansion (Random Search and TPE, \Emph{full} $15$-parameter space, all four resampling
+strategies, $n\in\{10,25\}$, all three training families) serves two purposes, and Fig.~\ref{fig:shift}
+answers both. First, it tests whether train/test \Emph{distribution shift} amplifies overtuning--the
+RQ's ``instance family'' facet--by training on one family and measuring overtuning on a \Emph{different}
+one. It does: mean final $\ot_T$ roughly \Emph{doubles} from $1.4\times10^{-3}$ (same family) to
+$2.9\times10^{-3}$ (cross-family), with the mixed pool in between ($2.0\times10^{-3}$), and the
+per-cell overtuning frequency rises from $28\%$ to $37\%$. The train$\times$test heatmap
+(Fig.~\ref{fig:shift}b) shows the effect is symmetric: uniform$\to$clustered and clustered$\to$uniform
+are the two most overtuning-prone cells, the same-family diagonal the least. Second--and importantly
+for the RQ's external validity--the resampling ordering \Emph{is preserved in the larger space}:
+overtuning frequency still falls monotonically holdout $0.57\to$ 5-fold CV $0.38\to$ repeated CV
+$0.23\to$ bootstrap OOB $0.13$, so ``better resampling reduces overtuning'' is not an artifact of the
+$11$-parameter space. (The expansion uses a smaller per-run budget than study~(A), so we do not compare
+overtuning \Emph{levels} across the two spaces, only the ordering within each.)
+
+The composition story is completed by the train$\times$test transfer heatmap (Fig.~\ref{fig:transfer}),
+which reports the incumbent's mean final test cost for every train/test family pair. \Emph{Test}-family
+difficulty is the dominant axis: uniform is the hardest test family (mean final test cost $0.038$) and
+clustered the easiest ($0.033$)--the same ordering as in study~(A) on the $11$-parameter space
+(uniform $0.031$, clustered $0.023$; the full space is uniformly harder). The train/test \Emph{match}
+matters less and is not always decisive: configuring on the \Emph{mixed} pool gives the \Emph{lowest}
+average test cost across all three families ($0.0345$) and is never the worst row, whereas configuring
+only on clustered instances transfers worst to uniform test instances ($0.041$). This is direct
+evidence for the guideline that a diverse, mixed training pool is the safe default in AAC.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/shift_expansion.png}
+  \caption{Shift expansion (full $15$-parameter space). (a) Mean final overtuning by train/test family
+  relationship, grouped by resampling: cross-family (shifted) evaluation roughly doubles overtuning,
+  and the resampling ordering is preserved. (b) Mean overtuning ($\times10^{-3}$) for every
+  train$\times$test family pair; off-diagonal (shifted) cells overtune most. This is \Emph{why} the
+  expansion was run and \Emph{how} it shows the RQ answer is robust to instance composition and to a
+  larger configuration space.}
+  \label{fig:shift}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.72\textwidth]{figures/transfer_heatmap.png}
+  \caption{Configuration transfer in the full $15$-parameter space ($240$ runs): mean final test cost
+  for every train$\times$test family pair (boxed cells are same-family; the column means below give
+  test-family difficulty). Test-family difficulty dominates the train/test match; configuring on the
+  clustered family alone transfers worst to uniform instances, while the mixed pool has the lowest row
+  mean--the safe default. Complements the overtuning heatmap of Fig.~\ref{fig:shift}b.}
+  \label{fig:transfer}
+\end{figure}
+
+% =====================================================================
+\section{Discussion}
+\label{sec:discussion}
+
+\paragraph{Answering the RQ.}
+\Emph{Does better resampling reduce configuration overtuning in BO-based AAC?} \textbf{Yes, with
+moderate-to-strong support}, the strength depending on the facet. For overtuning \Emph{frequency} the
+evidence is \Emph{strong}: bootstrap OOB and repeated CV cut the odds of overtuning by $4$--$6\times$
+versus holdout ($p<0.001$, Table~\ref{tab:mixed}), monotonically in estimator sophistication and
+stably across the whole budget. For the \Emph{generalization gap} the evidence is \Emph{moderate}:
+repeated CV and bootstrap OOB reduce it significantly, but single 5-fold CV does not. For
+relative-overtuning \Emph{magnitude} the honest answer is that it is small in absolute terms and
+dominated by reference scale; once a sensible reference is used, better resampling again separates
+cleanly (holdout $15\times$ bootstrap OOB).
+
+\paragraph{Practical guidelines for training/test-set design in AAC.}
+\begin{enumerate}
+  \item \textbf{Never use holdout for small instance pools.} At $n\le25$ holdout overtunes in
+  $75$--$90\%$ of runs; prefer repeated CV or bootstrap OOB, which roughly halve the frequency and
+  significantly reduce the gap. If budget forbids repeated estimators, single 5-fold CV still lowers
+  frequency but will not shrink the gap.
+  \item \textbf{Grow the training pool before anything else.} Size is the strongest lever: moving from
+  $n{=}5$ to $n{=}50$ more than halves the gap. Spend budget on more training instances rather than a
+  fancier estimator when both are options.
+  \item \textbf{Expect model-based configurators to overtune more, and select conservatively.}
+  TPE/SMAC generalize better on average but overtune $2$--$3\times$ more often than Random Search; pair
+  them with a low-variance estimator and consider conservative incumbent selection (e.g.\ posterior-mean
+  selection~\cite{Makarova2021}), especially for racing configurators such as SMAC-AAC, which converge
+  fast but overspecialize.
+  \item \textbf{Use a diverse (mixed) training pool and report test-family difficulty separately.} The
+  train/test family match matters less than the intrinsic difficulty of the test family; a mixed pool
+  is a safe default and does not sacrifice transfer.
+  \item \textbf{Choose the relative-overtuning reference deliberately.} Normalizing against a random or
+  pathological default makes the metric uninformative in AAC. Use a reasonable default configuration and
+  always report absolute overtuning and the generalization gap alongside it.
+\end{enumerate}
+
+\paragraph{Connection to and extension of Schneider et al.}
+Our AAC results reproduce the qualitative HPO picture of \textcite{SchneiderBischlFeurer2025}: overtuning
+is common but usually mild; sophisticated resampling and more data reduce it; BO overtunes more often
+than RS. We extend it in three ways. (i)~The same effects hold when ``resampling'' means \Emph{instance}
+subsampling and evaluation is a solver run rather than a model fit--overtuning is not a model-fitting
+artifact. (ii)~The relative-overtuning metric's scale-sensitivity (their Appendix~A) is not a corner
+case but the \Emph{dominant} effect in AAC, where tuning progress is huge; the remedy is a sensible
+reference plus absolute measures. (iii)~We add a native racing configurator (SMAC-AAC), absent from HPO
+studies, and find it the most overtuning-prone despite the best anytime performance. Regarding
+reshuffling~\cite{NaglerSchneiderBischlFeurer2024}, our repeated-5-fold strategy--which re-draws folds
+across repeats--behaves like the ``hedged'' estimators Schneider et al.\ found beneficial for holdout:
+it is among the best two strategies on both frequency and gap, consistent with Nagler et al.'s claim
+that re-drawing splits improves generalization, particularly against holdout.
+
+% =====================================================================
+\section{Limitations}
+\label{sec:limitations}
+
+\begin{itemize}
+  \item \textbf{Five seeds per cell.} The final study trades seed count ($5$) for a wide size sweep and
+  large budget; per-cell proportions (e.g.\ Fig.~\ref{fig:size}b) are visibly noisy. Pooled contrasts
+  and the mixed models mitigate this but do not eliminate it.
+  \item \textbf{One target algorithm and problem.} All results are for SA on synthetic $50$-city TSP;
+  generalization to other solvers, real TSPLIB instances, or non-TSP domains is untested.
+  \item \textbf{Shift expansion is Random/TPE only.} SMAC does not build on the Windows execution
+  environment, so study~(B) lacks the SMAC arms; SMAC behaviour is characterized only in study~(A).
+  \item \textbf{Reshuffling is not directly implemented.} We relate repeated CV to reshuffling but do
+  not reshuffle splits at every optimizer step; a direct test against
+  \textcite{NaglerSchneiderBischlFeurer2024} remains future work.
+  \item \textbf{Reference configuration is a modelling choice.} The recovered severe fraction
+  ($1.6$--$16.6\%$) depends on the chosen reference; we report a sensitivity range rather than a single
+  number and lead with reference-free measures.
+\end{itemize}
+
+% =====================================================================
+\section{Conclusion}
+\label{sec:conclusion}
+
+We ported Schneider et al.'s overtuning framework to Bayesian-optimization-based algorithm
+configuration and answered, with a $560$-run factorial plus a $240$-run shift expansion, whether a
+better instance-resampling strategy reduces overtuning. It does: repeated CV and bootstrap OOB cut the
+\Emph{odds} of overtuning by $4$--$6\times$ versus holdout and significantly shrink the generalization
+gap, while training-pool size is an even stronger lever. Model-based configurators overtune more often
+than Random Search yet generalize better, and SMAC's native racing converges fastest but overspecializes
+most. Our central methodological finding is that the ``flat'' relative-overtuning ECDF is a
+reference-normalization artifact--the scale-sensitivity Schneider et al.\ warn of, dominant in AAC--and
+that a sensible reference restores a Schneider-comparable, cleanly separated distribution. The practical
+message for AAC practitioners is direct: for small instance pools, avoid holdout, prefer repeated CV or
+bootstrap OOB, grow the training pool, use a mixed pool, and select incumbents conservatively.
+
+\section*{Statement of Contributions}
+Both authors jointly designed the study and experiments. \todo{Specify per-author contributions
+(implementation, experiments, analysis, writing) before submission.}
+
+\printbibliography
+
+\end{document}
