@@ -85,11 +85,10 @@ if ! command -v g++ >/dev/null 2>&1 && ! command -v c++ >/dev/null 2>&1; then
     exit 1
 fi
 
-# Install the base stack first so a later native SMAC build error does not also
-# leave simple packages such as PyYAML missing. Then install the v2 additions.
-python -m pip install -r requirements.txt
-python -m pip install "ConfigSpace>=1.1" "smac>=2.2,<2.4"
+# Install the project first so a later native SMAC build error does not also
+# leave the base dependencies missing. pyproject.toml is the dependency source.
 python -m pip install -e .
+python -m pip install "ConfigSpace>=1.1" "smac>=2.2,<2.4"
 
 python - <<'EOF'
 from importlib.metadata import version

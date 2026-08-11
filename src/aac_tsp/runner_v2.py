@@ -342,8 +342,8 @@ def _require_smac():
     except ImportError as e:  # pragma: no cover
         raise ImportError(
             "SMAC3 is required for the smac_bo / smac_aac arms. Install it on the "
-            "Linux VM with: pip install -r requirements_v2.txt "
-            "(needs `apt install swig build-essential` for pyrfr). "
+            "Linux VM with: bash slurm/setup_env.sh "
+            "(a C++ compiler is required for pyrfr). "
             "SMAC does not build on Windows."
         ) from e
 

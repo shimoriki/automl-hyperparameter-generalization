@@ -1,14 +1,5 @@
 #!/usr/bin/env python
-"""Expand a v2 profile (configs/<profile>.yaml) into the SLURM manifest.
-
-Writes:
-  slurm/experiments_v2.txt      one argument line per run, consumed by the SLURM
-                                array job (slurm/02_run_array.sbatch) line-by-line
-  scripts/run_experiments_v2.sh xargs fallback for machines without SLURM
-
-smac_aac runs are listed first: they are by far the longest jobs, so starting them
-early keeps the array's makespan short.
-"""
+"""Expand a v2 YAML profile into the manifest used by both VM launchers."""
 import argparse
 import itertools
 from pathlib import Path
@@ -75,8 +66,6 @@ def main():
     ap.add_argument("--out_dir", default="results/v2/raw")
     ap.add_argument("--smac_scratch", default="results/v2/smac_output")
     ap.add_argument("--manifest", default=str(REPO / "slurm" / "experiments_v2.txt"))
-    ap.add_argument("--fallback", default=str(REPO / "scripts" / "run_experiments_v2.sh"),
-                    help="path for the generated non-SLURM runner")
     args = ap.parse_args()
 
     cfg = yaml.safe_load((REPO / "configs" / f"{args.profile}.yaml").read_text())
@@ -117,24 +106,6 @@ def main():
     manifest = Path(args.manifest)
     manifest.parent.mkdir(parents=True, exist_ok=True)
     manifest.write_text("\n".join(lines) + "\n", newline="\n")
-
-    # xargs fallback for machines without SLURM
-    fallback = Path(args.fallback)
-    fallback.parent.mkdir(parents=True, exist_ok=True)
-    # Keep the generated fallback portable: launchers always cd to the repo root,
-    # and an archive generated on Windows must still work after extraction on Linux.
-    py = ".venv/bin/python"
-    main_py = "scripts/main_v2.py"
-    fallback.write_text(
-        "#!/usr/bin/env bash\n# Fallback without SLURM:  "
-        "tail -n +3 scripts/run_experiments_v2.sh | xargs -P 48 -I{} bash -c '{}'\n"
-        + "\n".join(f"{py} {main_py} {ln}" for ln in lines) + "\n",
-        newline="\n",
-    )
-    try:
-        fallback.chmod(0o755)
-    except OSError:
-        pass
 
     n = len(lines)
     print(f"Wrote {n} runs to {manifest} (profile={args.profile})")

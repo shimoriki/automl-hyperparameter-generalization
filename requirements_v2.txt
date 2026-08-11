@@ -1,7 +1,0 @@
-# Experiment v2 (configurator comparison) — adds SMAC3 on top of the base stack.
-# NOTE: pyrfr (SMAC's random forest) builds from source. slurm/setup_env.sh
-# installs a rootless SWIG binary; a system C++ compiler must be available.
-# SMAC is Linux/macOS only — the random / optuna_tpe arms run anywhere.
--r requirements.txt
-ConfigSpace>=1.1
-smac>=2.2,<2.4

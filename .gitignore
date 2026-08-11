@@ -2,7 +2,13 @@
 venv/
 __pycache__/
 *.pyc
+*.egg-info/
 .ipynb_checkpoints/
+
+# Generated experiment commands; recreate them from configs/*.yaml.
+scripts/run_experiments.sh
+scripts/run_experiments_v2.sh
+slurm/experiments_v2.txt
 
 data/
 results/

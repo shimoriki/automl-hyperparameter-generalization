@@ -146,7 +146,6 @@ cd /local/rohit/projects/aacnewtest
 python3 -m venv .venv
 source .venv/bin/activate
 python -m ensurepip --upgrade && pip install -U pip
-pip install -r requirements.txt
 pip install -e .
 ```
 
